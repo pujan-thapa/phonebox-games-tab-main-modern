@@ -1,0 +1,1366 @@
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    padding: 8px;
+    background: #080d15;
+    color: #eef4fb;
+    font-family: "Segoe UI", Inter, Roboto, sans-serif;
+    font-variant-numeric: tabular-nums;
+    container-type: size;
+  }
+  #games-widget {
+    --bg: #0c121d;
+    --panel: #111a28;
+    --panel-soft: #152131;
+    --line: #233247;
+    --muted: #91a1b5;
+    --text: #eef4fb;
+    --cyan: #45d6e8;
+    --green: #67e8a5;
+    --red: #fb6479;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+  }
+  .gw {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1.35fr) minmax(0, 1fr);
+    gap: 9px;
+    overflow: hidden;
+  }
+  .gw, .gw button {
+    color: var(--text);
+    font-family: inherit;
+  }
+  .gw-header {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 2px 3px;
+  }
+  .gw-brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+  }
+  .gw-mark {
+    width: 31px;
+    height: 31px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    border-radius: 9px;
+    color: #08151c;
+    font-size: 13px;
+    font-weight: 900;
+    letter-spacing: -0.06em;
+    background: linear-gradient(135deg, #51e4d1, #65a8ff);
+    box-shadow: 0 0 22px #45d6e833;
+  }
+  .gw-brand-copy {
+    min-width: 0;
+  }
+  .gw-overline {
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.16em;
+    line-height: 1.2;
+    text-transform: uppercase;
+  }
+  .gw-heading {
+    margin-top: 2px;
+    overflow: hidden;
+    color: #f5f8fc;
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.025em;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gw-statuses {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    min-width: 0;
+  }
+  .gw-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid #2a3a4e;
+    border-radius: 999px;
+    background: #111a27;
+    color: #bcc9d8;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.055em;
+    line-height: 1;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .gw-dot {
+    width: 6px;
+    height: 6px;
+    flex: none;
+    border-radius: 50%;
+    background: #64748b;
+  }
+  .gw-pill.live {
+    border-color: #1c604b;
+    background: #10251f;
+    color: #8af0bf;
+  }
+  .gw-pill.live .gw-dot {
+    background: #5de3a1;
+    box-shadow: 0 0 8px #5de3a1;
+  }
+  .gw-pill.warn {
+    border-color: #69444a;
+    background: #28181d;
+    color: #ff9aab;
+  }
+  .gw-pill.warn .gw-dot {
+    background: var(--red);
+  }
+  .gw-reset {
+    padding: 5px 8px;
+    border: 1px solid #29384b;
+    border-radius: 8px;
+    background: #121b29;
+    color: #aab9ca !important;
+    cursor: pointer;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    white-space: nowrap;
+  }
+  .gw-reset:hover {
+    border-color: #46c5d6;
+    color: #ddfbff !important;
+  }
+  .gw-debug {
+    position: absolute;
+    z-index: 20;
+    inset: 42px 0 0;
+    overflow: auto;
+    padding: 10px;
+    border: 1px solid #34516a;
+    border-radius: 12px;
+    background: #08111df2;
+    box-shadow: 0 12px 40px #000b;
+  }
+  .gw-debug-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 2px 0 8px;
+    background: #08111d;
+  }
+  .gw-debug pre {
+    margin-top: 8px;
+    color: #9ee8d0;
+    font: 10px/1.45 Consolas, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+  .gw-hero {
+    display: grid;
+    grid-template-columns: minmax(190px, 0.78fr) minmax(0, 1.55fr);
+    gap: 9px;
+    min-height: 0;
+  }
+  .gw-panel {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    border: 1px solid var(--line);
+    border-radius: 13px;
+    background:
+      radial-gradient(ellipse at 92% 0%, #1c445022, transparent 44%),
+      linear-gradient(145deg, #121c2a, #0e1622 78%);
+    box-shadow: 0 8px 24px #00000020;
+  }
+  .gw-game {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+  }
+  .gw-panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+  }
+  .gw-section-title {
+    color: #b7c5d5;
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+  }
+  .gw-source {
+    color: #8293a8;
+    font-size: 9px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .gw-source-select {
+    max-width: 190px;
+    padding: 4px 7px;
+    border: 1px solid #29384b;
+    border-radius: 7px;
+    background: #111a27;
+    color: #c2d0df;
+    font: 800 9px "Segoe UI", Inter, Roboto, sans-serif;
+  }
+  .gw-game-id {
+    display: grid;
+    grid-template-columns: minmax(68px, 0.68fr) minmax(0, 1.32fr);
+    align-items: center;
+    gap: 11px;
+    min-height: 0;
+  }
+  .gw-cover {
+    width: 100%;
+    aspect-ratio: 1.18 / 1;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border: 1px solid #34445a;
+    border-radius: 10px;
+    background:
+      radial-gradient(circle at 30% 20%, #5f70ad77, transparent 58%),
+      linear-gradient(145deg, #263950, #111b29);
+    color: #d7faff;
+    font-size: 27px;
+    font-weight: 900;
+  }
+  .gw-cover img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+  .gw-game-copy {
+    min-width: 0;
+  }
+  .gw-game-name {
+    display: -webkit-box;
+    overflow: hidden;
+    color: #f5f8fc;
+    font-size: clamp(15px, 3.2cqh, 23px);
+    font-weight: 850;
+    line-height: 1.12;
+    text-overflow: ellipsis;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .gw-game-meta {
+    margin-top: 6px;
+    color: var(--muted);
+    font-size: 10px;
+    line-height: 1.4;
+  }
+  .gw-session-row {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: auto;
+    padding-top: 8px;
+    border-top: 1px solid #253347;
+  }
+  .gw-session-label {
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+  }
+  .gw-session-time {
+    margin-top: 3px;
+    color: #f5f8fc;
+    font-size: clamp(20px, 5cqh, 31px);
+    font-weight: 850;
+    letter-spacing: -0.04em;
+    line-height: 1;
+  }
+  .gw-today {
+    color: #a9bacd;
+    font-size: 10px;
+    text-align: right;
+  }
+  .gw-today strong {
+    display: block;
+    margin-top: 3px;
+    color: #e6f4ff;
+    font-size: 13px;
+  }
+  .gw-idle {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    min-height: 0;
+  }
+  .gw-idle-title {
+    color: #f4f7fb;
+    font-size: 17px;
+    font-weight: 800;
+  }
+  .gw-idle-copy {
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 10px;
+  }
+  .gw-recent-title {
+    margin: 12px 0 5px;
+    color: #8192a7;
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .gw-recent {
+    display: grid;
+    gap: 4px;
+    overflow: auto;
+  }
+  .gw-recent-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 5px 7px;
+    border: 1px solid #202f42;
+    border-radius: 7px;
+    background: #101a27;
+    color: #d6e0ec;
+    font-size: 10px;
+  }
+  .gw-recent-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gw-recent-time {
+    flex: none;
+    color: #91a1b5;
+  }
+  .gw-performance {
+    display: grid;
+    grid-template-rows: auto auto auto minmax(48px, 1fr);
+    gap: 8px;
+    padding: 12px;
+  }
+  .gw-perf-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .gw-perf-live {
+    color: #75e8b3;
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: 0.08em;
+  }
+  .gw-fps-row {
+    display: flex;
+    align-items: end;
+    justify-content: space-between;
+    min-width: 0;
+    gap: 12px;
+  }
+  .gw-fps-wrap {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+  }
+  .gw-fps {
+    color: #f7fbff;
+    font-size: clamp(45px, 12cqh, 82px);
+    font-weight: 900;
+    letter-spacing: -0.075em;
+    line-height: 0.9;
+  }
+  .gw-fps.good {
+    color: var(--green);
+  }
+  .gw-fps.mid {
+    color: #f5c96b;
+  }
+  .gw-fps.low {
+    color: #ff7889;
+  }
+  .gw-fps-unit {
+    color: #9fb0c4;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+  }
+  .gw-frame-time {
+    padding-bottom: 3px;
+    color: #c6d3e2;
+    font-size: clamp(15px, 3.7cqh, 23px);
+    font-weight: 750;
+    text-align: right;
+    white-space: nowrap;
+  }
+  .gw-frame-time small {
+    display: block;
+    margin-bottom: 3px;
+    color: #8192a7;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+  }
+  .gw-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .gw-stat {
+    min-width: 0;
+    padding: 6px 7px;
+    border: 1px solid #243348;
+    border-radius: 8px;
+    background: #101a27;
+  }
+  .gw-stat-value {
+    overflow: hidden;
+    color: #f1f6fc;
+    font-size: clamp(12px, 3.2cqh, 17px);
+    font-weight: 850;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gw-stat-label {
+    margin-top: 2px;
+    color: #8394a9;
+    font-size: 8px;
+    font-weight: 850;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .gw-chart-wrap {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    position: relative;
+    min-height: 0;
+    overflow: hidden;
+    padding: 3px 6px 4px;
+    border: 1px solid #1f2c3e;
+    border-radius: 8px;
+    background: linear-gradient(180deg, #0d1723, #0a111a);
+  }
+  .gw-chart-label {
+    padding: 1px 2px 4px;
+    color: #7e91a7;
+    font-size: 8px;
+    font-weight: 800;
+    letter-spacing: 0.1em;
+    line-height: 1;
+    pointer-events: none;
+    text-transform: uppercase;
+  }
+  .gw-chart {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
+  .gw-hardware {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 6px;
+    min-height: 0;
+  }
+  .gw-hardware-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 3px;
+  }
+  .gw-hardware-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 8px;
+    min-height: 0;
+  }
+  .gw-hw-card {
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    padding: 9px 10px;
+    border: 1px solid #223146;
+    border-radius: 11px;
+    background: linear-gradient(145deg, #121c2a, #0e1621);
+  }
+  .gw-hw-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 6px;
+  }
+  .gw-hw-title {
+    overflow: hidden;
+    color: #c2d0df;
+    font-size: 9px;
+    font-weight: 900;
+    letter-spacing: 0.12em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+  }
+  .gw-hw-value {
+    color: #f1f7fc;
+    font-size: 14px;
+    font-weight: 850;
+    white-space: nowrap;
+  }
+  .gw-hw-value small {
+    color: #8fa0b4;
+    font-size: 9px;
+    font-weight: 750;
+  }
+  .gw-bar-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .gw-bar {
+    height: 6px;
+    flex: 1;
+    overflow: hidden;
+    border-radius: 999px;
+    background: #202c3b;
+  }
+  .gw-bar-fill {
+    height: 100%;
+    min-width: 0;
+    border-radius: inherit;
+    transition: width 0.45s ease, background-color 0.25s ease;
+  }
+  .gw-bar-label {
+    min-width: 32px;
+    color: #aebdcd;
+    font-size: 9px;
+    font-weight: 800;
+    text-align: right;
+  }
+  .gw-bar-label.cyan {
+    min-width: 54px;
+    color: #85e7f0;
+    font-size: 8px;
+  }
+  .gw-chip-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 7px;
+  }
+  .gw-chip {
+    max-width: 100%;
+    padding: 3px 6px;
+    overflow: hidden;
+    border: 1px solid #28384b;
+    border-radius: 6px;
+    background: #0c1520;
+    color: #b9c7d7;
+    font-size: 9px;
+    line-height: 1.15;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gw-chip.hot {
+    border-color: #8a3949;
+    background: #351a23;
+    color: #ff8497;
+  }
+  .gw-chip.cyan {
+    border-color: #245c68;
+    color: #85e7f0;
+  }
+  .gw-vram {
+    margin-top: 8px;
+    padding-top: 7px;
+    border-top: 1px solid #263549;
+  }
+  .gw-vram-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 5px;
+    color: #aab9ca;
+    font-size: 9px;
+    font-weight: 850;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+  }
+  .gw-vram-main {
+    color: #e4faff;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0;
+    text-transform: none;
+    white-space: nowrap;
+  }
+  .gw-drive {
+    margin-top: 7px;
+  }
+  .gw-drive:first-of-type {
+    margin-top: 0;
+  }
+  .gw-drive-head {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+    color: #bdc9d7;
+    font-size: 9px;
+    font-weight: 750;
+  }
+  .gw-drive-head span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .gw-drive-head span:last-child {
+    flex: none;
+    white-space: nowrap;
+  }
+  .gw-drive-sub {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  .gw-empty {
+    color: #8292a6;
+    font-size: 10px;
+  }
+  @container (max-width: 790px) {
+    .gw-hero {
+      grid-template-columns: minmax(160px, 0.72fr) minmax(0, 1.35fr);
+      gap: 7px;
+    }
+    .gw-hw-card {
+      padding: 7px 8px;
+    }
+    .gw {
+      gap: 7px;
+    }
+  }
+  @container (max-width: 790px) and (min-height: 431px) {
+    .gw-hardware-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 7px;
+    }
+  }
+  @container (max-width: 530px) {
+    #games-widget {
+      overflow: auto;
+    }
+    .gw {
+      min-height: 680px;
+      height: auto;
+      overflow: visible;
+      grid-template-rows: auto auto auto;
+    }
+    .gw-header {
+      align-items: flex-start;
+    }
+    .gw-statuses {
+      flex-wrap: wrap;
+    }
+    .gw-pill {
+      font-size: 8px;
+    }
+    .gw-hero {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .gw-game {
+      min-height: 190px;
+    }
+    .gw-performance {
+      min-height: 270px;
+    }
+    .gw-hardware-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .gw-hw-card {
+      min-height: 118px;
+    }
+  }
+  @container (max-height: 430px) and (min-width: 791px) {
+    .gw {
+      grid-template-rows: auto minmax(0, 1.25fr) minmax(0, 1fr);
+      gap: 6px;
+    }
+    .gw-panel {
+      border-radius: 10px;
+    }
+    .gw-game, .gw-performance {
+      padding: 8px;
+      gap: 5px;
+    }
+    .gw-hw-card {
+      padding: 7px;
+    }
+  }
+  @container (max-height: 430px) and (min-width: 531px) {
+    .gw {
+      grid-template-rows: auto minmax(0, 1.05fr) minmax(0, 1.2fr);
+    }
+    .gw-game, .gw-performance {
+      padding: 8px;
+      gap: 5px;
+    }
+    .gw-performance {
+      grid-template-rows: auto auto auto minmax(36px, 1fr);
+      padding: 6px;
+      gap: 4px;
+    }
+    .gw-stats {
+      gap: 3px;
+    }
+    .gw-stat {
+      padding: 3px 4px;
+    }
+    .gw-hardware-grid {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 5px;
+    }
+    .gw-hw-card {
+      padding: 6px;
+    }
+    .gw-chip-row {
+      gap: 2px;
+      margin-top: 3px;
+    }
+    .gw-chip {
+      padding: 1px 3px;
+      font-size: 7px;
+      line-height: 1;
+    }
+    .gw-vram {
+      margin-top: 4px;
+      padding-top: 3px;
+    }
+    .gw-vram-head {
+      margin-bottom: 2px;
+    }
+    .gw-drive {
+      margin-top: 4px;
+    }
+  }
+</style>
+<div id="games-widget"></div>
+<script>
+  var gameState = null;
+  var pushCache = {};
+  var tempPeaks = {};
+  var debugOpen = false;
+  var debugPaused = false;
+  var hardwareSource = "afterburner";
+  try {
+    hardwareSource = window.localStorage.getItem("phoneboxGamesHardwareSource") === "lhm" ? "lhm" : "afterburner";
+  } catch (error) {
+    console.warn("Could not load the saved hardware telemetry source.", error);
+  }
+
+  function el(tag, className, text) {
+    var node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function num(value) {
+    if (value === null || value === undefined || value === "") return null;
+    var parsed = typeof value === "number" ? value : Number(value);
+    return isFinite(parsed) ? parsed : null;
+  }
+
+  function show(value, digits) {
+    var parsed = num(value);
+    return parsed === null ? "—" : parsed.toFixed(digits || 0);
+  }
+
+  function clamp(value, min, max) {
+    return Math.max(min, Math.min(max, value));
+  }
+
+  function timeText(seconds) {
+    var s = Math.max(0, Math.floor(num(seconds) || 0));
+    var h = Math.floor(s / 3600);
+    var m = Math.floor((s % 3600) / 60);
+    var sec = s % 60;
+    return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(sec).padStart(2, "0");
+  }
+
+  function compactTime(seconds) {
+    var mins = Math.max(0, Math.round((num(seconds) || 0) / 60));
+    var hours = Math.floor(mins / 60);
+    var rem = mins % 60;
+    return hours ? hours + "h " + rem + "m" : rem + "m";
+  }
+
+  function peak(key, value) {
+    key = hardwareSource + ":" + key;
+    var current = num(value);
+    if (current === null) return null;
+    if (tempPeaks[key] === undefined || current > tempPeaks[key])
+      tempPeaks[key] = current;
+    return Math.round(tempPeaks[key]);
+  }
+
+  function isHot(value) {
+    return num(value) !== null && num(value) >= 80;
+  }
+
+  function addChip(parent, text, extraClass, title) {
+    if (text === undefined || text === null || text === "") return;
+    var chip = el("span", "gw-chip" + (extraClass ? " " + extraClass : ""), text);
+    if (title) chip.title = title;
+    parent.appendChild(chip);
+  }
+
+  function addBar(parent, percent, color, label, labelClass) {
+    var row = el("div", "gw-bar-row");
+    var track = el("div", "gw-bar");
+    var fill = el("div", "gw-bar-fill");
+    var p = num(percent);
+    fill.style.width = (p === null ? 0 : clamp(p, 0, 100)) + "%";
+    fill.style.backgroundColor = color || "#45d6e8";
+    track.appendChild(fill);
+    row.appendChild(track);
+    var labelNode = el("span", "gw-bar-label", label || (p === null ? "—" : Math.round(p) + "%"));
+    if (labelClass) labelNode.classList.add(labelClass);
+    row.appendChild(labelNode);
+    parent.appendChild(row);
+  }
+
+  function metricChip(label, value, unit, tempValue, peakKey) {
+    if (num(value) === null) return null;
+    var max = tempValue !== undefined ? peak(peakKey || label, tempValue) : null;
+    var text = label + " " + show(value, 0) + (unit || "");
+    if (max !== null) text += " · MAX " + max + "°C";
+    var title = max !== null ? label + " maximum: " + max + "°C" : "";
+    return {
+      text: text,
+      hot: tempValue !== undefined && (isHot(tempValue) || isHot(max)),
+      title: title,
+    };
+  }
+
+  function addMetricChips(parent, metrics) {
+    var row = el("div", "gw-chip-row");
+    metrics.forEach(function (item) {
+      if (!item) return;
+      addChip(row, item.text, item.hot ? "hot" : "", item.title);
+    });
+    parent.appendChild(row);
+  }
+
+  function makeCard(title, value, unit, percent, color, label) {
+    var card = el("section", "gw-hw-card");
+    var head = el("div", "gw-hw-head");
+    head.appendChild(el("span", "gw-hw-title", title));
+    var valueText = value === null ? "—" : show(value, 0);
+    var valueNode = el("span", "gw-hw-value");
+    valueNode.appendChild(document.createTextNode(valueText));
+    if (value !== null && unit) valueNode.appendChild(el("small", "", unit));
+    head.appendChild(valueNode);
+    card.appendChild(head);
+    addBar(card, percent, color, label);
+    return card;
+  }
+
+  function unbox(value) {
+    return value && value.data ? value.data : value || {};
+  }
+
+  function coverNode(game) {
+    var cover = el("div", "gw-cover", "G");
+    if (game && game.img) {
+      var image = el("img");
+      image.alt = "";
+      image.src = game.img;
+      image.onerror = function () {
+        cover.innerHTML = "";
+        cover.textContent = "G";
+      };
+      cover.textContent = "";
+      cover.appendChild(image);
+    } else if (game && game.icon) {
+      var icon = el("img");
+      icon.alt = "";
+      icon.src = game.icon;
+      icon.onerror = function () {
+        cover.textContent = "G";
+      };
+      cover.textContent = "";
+      cover.appendChild(icon);
+    }
+    return cover;
+  }
+
+  function makeRecentList(parent, items) {
+    var title = el("div", "gw-recent-title", "Recent sessions");
+    parent.appendChild(title);
+    var list = el("div", "gw-recent");
+    (items || []).slice(0, 3).forEach(function (item) {
+      var row = el("div", "gw-recent-row");
+      row.appendChild(el("span", "gw-recent-name", item.name || item.n || item.exe || "Game"));
+      row.appendChild(el("span", "gw-recent-time", compactTime(item.sec)));
+      list.appendChild(row);
+    });
+    if (!items || !items.length) list.appendChild(el("div", "gw-empty", "Your recent sessions will appear here."));
+    parent.appendChild(list);
+  }
+
+  function drawChart(canvas, values) {
+    var width = canvas.clientWidth;
+    var height = canvas.clientHeight;
+    var dpr = window.devicePixelRatio || 1;
+    if (!width || !height) return;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    var ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    var points = (values || []).slice(-120).map(num).filter(function (v) {
+      return v !== null && v > 0;
+    });
+    var compact = height < 48;
+    var left = compact ? 5 : 28;
+    var right = width - 8;
+    var top = compact ? 2 : 8;
+    var bottom = height - (compact ? 2 : 13);
+    var plotHeight = Math.max(1, bottom - top);
+    var max = Math.max(60, Math.ceil(Math.max.apply(null, points.concat([60])) / 30) * 30);
+
+    ctx.font = "8px Segoe UI, sans-serif";
+    ctx.textBaseline = "middle";
+    (compact ? [0.5] : [0, 0.5, 1]).forEach(function (ratio) {
+      var y = bottom - ratio * plotHeight;
+      ctx.beginPath();
+      ctx.moveTo(left, y);
+      ctx.lineTo(right, y);
+      ctx.strokeStyle = "#243347";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      if (!compact) {
+        ctx.fillStyle = "#71839a";
+        ctx.textAlign = "right";
+        ctx.fillText(Math.round(max * ratio), left - 5, y);
+      }
+    });
+
+    if (points.length < 2) {
+      ctx.fillStyle = "#71839a";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("Waiting for live frame samples", (left + right) / 2, (top + bottom) / 2);
+      return;
+    }
+
+    var coords = points.map(function (value, index) {
+      return {
+        x: left + (index / (points.length - 1)) * (right - left),
+        y: bottom - (clamp(value, 0, max) / max) * plotHeight,
+      };
+    });
+    var area = ctx.createLinearGradient(0, top, 0, bottom);
+    area.addColorStop(0, "rgba(69,214,232,.24)");
+    area.addColorStop(1, "rgba(69,214,232,0)");
+    ctx.beginPath();
+    ctx.moveTo(coords[0].x, bottom);
+    coords.forEach(function (point) { ctx.lineTo(point.x, point.y); });
+    ctx.lineTo(coords[coords.length - 1].x, bottom);
+    ctx.closePath();
+    ctx.fillStyle = area;
+    ctx.fill();
+
+    ctx.beginPath();
+    coords.forEach(function (point, index) {
+      if (index === 0) ctx.moveTo(point.x, point.y);
+      else ctx.lineTo(point.x, point.y);
+    });
+    ctx.strokeStyle = "#57dce8";
+    ctx.lineWidth = 2;
+    ctx.lineJoin = "round";
+    ctx.lineCap = "round";
+    ctx.stroke();
+
+    var last = coords[coords.length - 1];
+    ctx.beginPath();
+    ctx.arc(last.x, last.y, 3, 0, Math.PI * 2);
+    ctx.fillStyle = "#c5fbff";
+    ctx.fill();
+  }
+
+  function addGamePanel(game, current, data) {
+    var panel = el("section", "gw-panel gw-game");
+    var head = el("div", "gw-panel-head");
+    head.appendChild(el("span", "gw-section-title", current ? "Now playing" : "Game status"));
+    var status = current ? (data.front === false ? "RUNNING · BACKGROUND" : "RUNNING") : "IDLE";
+    head.appendChild(el("span", "gw-pill" + (current ? " live" : ""), current ? "● " + status : status));
+    panel.appendChild(head);
+
+    if (current) {
+      var info = el("div", "gw-game-id");
+      info.appendChild(coverNode(current));
+      var copy = el("div", "gw-game-copy");
+      copy.appendChild(el("div", "gw-game-name", current.name || current.exe || "Game"));
+      var meta = [current.store, current.exe].filter(Boolean).join(" · ");
+      copy.appendChild(el("div", "gw-game-meta", meta || "PC game"));
+      info.appendChild(copy);
+      panel.appendChild(info);
+
+      var session = el("div", "gw-session-row");
+      var sessionBlock = el("div");
+      sessionBlock.appendChild(el("div", "gw-session-label", "Session"));
+      sessionBlock.appendChild(el("div", "gw-session-time", timeText(current.sessionSec)));
+      session.appendChild(sessionBlock);
+      var today = el("div", "gw-today");
+      today.appendChild(document.createTextNode("TODAY"));
+      today.appendChild(el("strong", "", compactTime(data.today !== undefined ? data.today : current.todaySec)));
+      session.appendChild(today);
+      panel.appendChild(session);
+    } else {
+      var idle = el("div", "gw-idle");
+      idle.appendChild(el("div", "gw-idle-title", "No active game"));
+      idle.appendChild(el("div", "gw-idle-copy", data.err || "Start a game to see live FPS and hardware telemetry."));
+      makeRecentList(idle, data.recent || []);
+      panel.appendChild(idle);
+    }
+    return panel;
+  }
+
+  function addPerformancePanel(current, data) {
+    var panel = el("section", "gw-panel gw-performance");
+    var head = el("div", "gw-perf-head");
+    head.appendChild(el("span", "gw-section-title", "Frame performance"));
+    head.appendChild(el("span", "gw-perf-live", current ? "RTSS · LIVE" : "RTSS · WAITING"));
+    panel.appendChild(head);
+
+    var fps = current ? num(current.fps) : null;
+    var frameTime = current ? num(current.ft) : null;
+    if (frameTime === null && fps !== null && fps > 0) frameTime = 1000 / fps;
+    var fpsRow = el("div", "gw-fps-row");
+    var fpsWrap = el("div", "gw-fps-wrap");
+    var fpsClass = fps === null ? "" : fps >= 60 ? "good" : fps >= 35 ? "mid" : "low";
+    fpsWrap.appendChild(el("div", "gw-fps" + (fpsClass ? " " + fpsClass : ""), show(fps, 0)));
+    fpsWrap.appendChild(el("span", "gw-fps-unit", "FPS"));
+    fpsRow.appendChild(fpsWrap);
+    var frame = el("div", "gw-frame-time");
+    frame.appendChild(el("small", "", "Frame time"));
+    frame.appendChild(document.createTextNode(frameTime === null ? "—" : frameTime.toFixed(1) + " ms"));
+    fpsRow.appendChild(frame);
+    panel.appendChild(fpsRow);
+
+    var average = current ? num(current.avg) : null;
+    if (average === 0) average = null;
+    var low1 = current ? num(current.low1) : null;
+    var low01 = current ? num(current.low01) : null;
+    var min = current ? num(current.min) : null;
+    var stats = el("div", "gw-stats");
+    [
+      ["AVG", average],
+      ["1% LOW", low1],
+      ["0.1% LOW", low01],
+      ["SESSION MIN", min],
+    ].forEach(function (item) {
+      var stat = el("div", "gw-stat");
+      stat.appendChild(el("div", "gw-stat-value", show(item[1], 0)));
+      stat.appendChild(el("div", "gw-stat-label", item[0]));
+      stats.appendChild(stat);
+    });
+    panel.appendChild(stats);
+
+    var chartWrap = el("div", "gw-chart-wrap");
+    chartWrap.appendChild(el("div", "gw-chart-label", "FPS · last 2 minutes"));
+    var canvas = el("canvas", "gw-chart");
+    chartWrap.appendChild(canvas);
+    panel.appendChild(chartWrap);
+    return { panel: panel, canvas: canvas, history: current && Array.isArray(current.hist) ? current.hist : [] };
+  }
+
+  function addGpuCard(ab) {
+    var usage = num(ab.gpuUsage);
+    var temp = num(ab.gpuTemp);
+    var hot = num(ab.gpuHotspot);
+    var memTemp = num(ab.gpuMemTemp);
+    var clock = num(ab.gpuClock);
+    var power = num(ab.gpuPower);
+    var used = num(ab.gpuVramUsedGb);
+    var processUsed = num(ab.gpuVramProcessGb);
+    var total = num(ab.gpuVramTotalGb);
+    var card = makeCard("GPU", usage, "%", usage, isHot(temp) || isHot(hot) || isHot(memTemp) ? "#fb6479" : "#47d7e6");
+    var chips = [];
+    if (temp !== null) chips.push(metricChip("GPU", temp, "°C", temp, "gpu-temp"));
+    if (hot !== null) chips.push(metricChip("HOT", hot, "°C", hot, "gpu-hotspot"));
+    if (memTemp !== null) chips.push(metricChip("MEM", memTemp, "°C", memTemp, "gpu-memory-temp"));
+    if (clock !== null) chips.push(metricChip("CORE", clock, " MHz"));
+    if (power !== null) chips.push(metricChip("PWR", power, " W"));
+    addMetricChips(card, chips);
+
+    var vram = el("div", "gw-vram");
+    var vramHead = el("div", "gw-vram-head");
+    vramHead.appendChild(el("span", "", "VRAM"));
+    vramHead.appendChild(el("span", "gw-vram-main", used !== null && total !== null
+      ? used.toFixed(2) + " / " + total.toFixed(0) + " GB"
+      : used !== null ? used.toFixed(2) + " GB used" : "—"));
+    vram.appendChild(vramHead);
+    var vramPercent = used !== null && total !== null && total > 0 ? (used / total) * 100 : null;
+    var processLabel = processUsed === null ? null : "PROC " + Math.round(processUsed * 1024) + " MB";
+    addBar(
+      vram,
+      vramPercent,
+      "#4abfe0",
+      processLabel || (vramPercent === null ? "—" : vramPercent.toFixed(1) + "%"),
+      processLabel === null ? "" : "cyan"
+    );
+    card.appendChild(vram);
+    return card;
+  }
+
+  function addCpuCard(ab) {
+    var usage = num(ab.cpuUsage);
+    var temp = num(ab.cpuTemp);
+    var clock = num(ab.cpuClock);
+    var power = num(ab.cpuPower);
+    var card = makeCard("CPU", usage, "%", usage, isHot(temp) ? "#fb6479" : "#aa8cff");
+    addMetricChips(card, [
+      temp === null ? null : metricChip("TEMP", temp, "°C", temp, "cpu-temp"),
+      clock === null ? null : metricChip("CLK", clock, " MHz"),
+      power === null ? null : metricChip("PWR", power, " W"),
+    ]);
+    return card;
+  }
+
+  function addMemoryCard(ab, pc) {
+    var used = num(ab.ramUsedGb);
+    var total = num(pc.ramTotalGb);
+    if (total === null) total = num(ab.ramTotalGb);
+    var temp = num(ab.ramTemp);
+    var percent = used !== null && total !== null && total > 0 ? used / total * 100 : num(ab.ramUsagePct);
+    var card = makeCard("SYSTEM MEMORY", percent === null ? used : percent, percent === null ? " GB" : "%", percent, isHot(temp) ? "#fb6479" : "#62d69b");
+    var chips = [];
+    if (used !== null)
+      chips.push({ text: "USED " + used.toFixed(1) + (total !== null ? " / " + total.toFixed(1) + " GB" : " GB") });
+    if (temp !== null) chips.push(metricChip("TEMP", temp, "°C", temp, "ram-temp"));
+    addMetricChips(card, chips);
+    return card;
+  }
+
+  function addDriveRow(parent, name, drive, temperature) {
+    if (!drive) return;
+    var used = num(drive.usedGb);
+    var total = num(drive.totalGb);
+    var percent = used !== null && total !== null && total > 0 ? used / total * 100 : null;
+    var row = el("div", "gw-drive");
+    var head = el("div", "gw-drive-head");
+    head.appendChild(el("span", "", name + (drive.name ? " · " + drive.name : "")));
+    head.appendChild(el("span", "", used !== null && total !== null
+      ? used.toFixed(0) + " / " + total.toFixed(0) + " GB"
+      : "—"));
+    row.appendChild(head);
+    addBar(row, percent, isHot(temperature) ? "#fb6479" : "#efb85c", percent === null ? "—" : percent.toFixed(0) + "%");
+    var sub = el("div", "gw-drive-sub");
+    if (temperature !== null && temperature !== undefined) {
+      var max = peak(name + "-temp", temperature);
+      addChip(
+        sub,
+        name + " " + Math.round(temperature) + "°C · MAX " + max + "°C",
+        isHot(temperature) || isHot(max) ? "hot" : "",
+        "Maximum " + name + " temperature: " + max + "°C"
+      );
+    }
+    row.appendChild(sub);
+    parent.appendChild(row);
+  }
+
+  function addStorageCard(ab, pc) {
+    var card = el("section", "gw-hw-card");
+    var head = el("div", "gw-hw-head");
+    head.appendChild(el("span", "gw-hw-title", "STORAGE"));
+    head.appendChild(el("span", "gw-hw-value", "DISK"));
+    card.appendChild(head);
+    var disks = Array.isArray(pc.disks) ? pc.disks : [];
+    addDriveRow(card, "SSD", disks[0], num(ab.ssdCompTemp) !== null ? num(ab.ssdCompTemp) : num(ab.ssdTemp1));
+    addDriveRow(card, "HDD", disks[1], num(ab.hddTemp));
+    if (!disks.length) card.appendChild(el("div", "gw-empty", "Drive usage unavailable"));
+    return card;
+  }
+
+  function render() {
+    if (debugOpen && debugPaused) return;
+    var mount = document.getElementById("games-widget");
+    if (!mount) return;
+    var phone = window.phonebox && phonebox.data ? phonebox.data : {};
+    var state = phone.state || gameState || {};
+    var push = Object.assign({}, phone.push || {}, pushCache);
+    var game = unbox(push.game);
+    var afterburner = unbox(push.afterburner);
+    var lhm = unbox(push.lhm);
+    var ab = hardwareSource === "lhm" ? lhm : afterburner;
+    var pc = state.pc || {};
+    var meta = game.g || {};
+    var current = game.current || (game.on && game.g ? {
+      name: meta.n,
+      exe: meta.exe,
+      store: meta.store,
+      img: meta.img,
+      icon: meta.icon,
+      fps: game.fps,
+      ft: game.ft,
+      avg: game.avg,
+      low1: game.low1,
+      low01: game.low01,
+      min: game.min,
+      hist: game.hist,
+      sessionSec: game.sec,
+      todaySec: game.today,
+      front: game.front,
+    } : null);
+
+    var dashboard = el("div", "gw");
+    var header = el("header", "gw-header");
+    var brand = el("div", "gw-brand");
+    brand.appendChild(el("div", "gw-mark", "PB"));
+    var brandCopy = el("div", "gw-brand-copy");
+    brandCopy.appendChild(el("div", "gw-overline", "PHONEBOX · GAMES"));
+    brandCopy.appendChild(el("div", "gw-heading", current ? (current.name || current.exe || "Game") : "LIVE TELEMETRY"));
+    brand.appendChild(brandCopy);
+    header.appendChild(brand);
+
+    var statuses = el("div", "gw-statuses");
+    var sourceLabel = hardwareSource === "lhm" ? "LHM" : "AFTERBURNER";
+    var sourceAvailable = ab.available === true;
+    var sourcePill = el("span", "gw-pill" + (sourceAvailable ? " live" : " warn"));
+    sourcePill.appendChild(el("span", "gw-dot"));
+    sourcePill.appendChild(document.createTextNode(sourceLabel + (sourceAvailable ? " LIVE" : " OFFLINE")));
+    statuses.appendChild(sourcePill);
+    var rtssPill = el("span", "gw-pill" + (current ? " live" : ""));
+    rtssPill.appendChild(el("span", "gw-dot"));
+    rtssPill.appendChild(document.createTextNode(current ? "RTSS LIVE" : "RTSS READY"));
+    statuses.appendChild(rtssPill);
+    var reset = el("button", "gw-reset", "RESET PEAKS");
+    reset.type = "button";
+    reset.onclick = function () { tempPeaks = {}; render(); };
+    statuses.appendChild(reset);
+    var debugButton = el("button", "gw-reset", debugOpen ? "CLOSE DATA" : "DEBUG");
+    debugButton.type = "button";
+    debugButton.onclick = function () { debugOpen = !debugOpen; debugPaused = false; render(); };
+    statuses.appendChild(debugButton);
+    header.appendChild(statuses);
+    dashboard.appendChild(header);
+
+    var hero = el("div", "gw-hero");
+    hero.appendChild(addGamePanel(game, current, game));
+    var performance = addPerformancePanel(current, game);
+    hero.appendChild(performance.panel);
+    dashboard.appendChild(hero);
+
+    var hardware = el("section", "gw-hardware");
+    var hardwareHead = el("div", "gw-hardware-head");
+    hardwareHead.appendChild(el("span", "gw-section-title", "Hardware telemetry"));
+    var sourceSelect = el("select", "gw-source-select");
+    sourceSelect.setAttribute("aria-label", "Hardware telemetry source");
+    var afterburnerOption = el("option", "", "MSI Afterburner");
+    afterburnerOption.value = "afterburner";
+    sourceSelect.appendChild(afterburnerOption);
+    var lhmOption = el("option", "", "LibreHardwareMonitor");
+    lhmOption.value = "lhm";
+    sourceSelect.appendChild(lhmOption);
+    sourceSelect.value = hardwareSource;
+    sourceSelect.onchange = function () {
+      hardwareSource = sourceSelect.value === "lhm" ? "lhm" : "afterburner";
+      try {
+        window.localStorage.setItem("phoneboxGamesHardwareSource", hardwareSource);
+      } catch (error) {
+        console.error("Could not save the hardware telemetry source.", error);
+      }
+      render();
+    };
+    hardwareHead.appendChild(sourceSelect);
+    hardware.appendChild(hardwareHead);
+    var hardwareGrid = el("div", "gw-hardware-grid");
+    hardwareGrid.appendChild(addGpuCard(ab));
+    hardwareGrid.appendChild(addCpuCard(ab));
+    hardwareGrid.appendChild(addMemoryCard(ab, pc));
+    hardwareGrid.appendChild(addStorageCard(ab, pc));
+    hardware.appendChild(hardwareGrid);
+    dashboard.appendChild(hardware);
+
+    mount.innerHTML = "";
+    mount.appendChild(dashboard);
+    if (debugOpen) {
+      var debug = el("div", "gw-debug");
+      var debugHead = el("div", "gw-debug-head");
+      debugHead.appendChild(el("div", "gw-section-title", "Live push payloads"));
+      var pauseButton = el("button", "gw-reset", debugPaused ? "RESUME UPDATES" : "PAUSE UPDATES");
+      pauseButton.type = "button";
+      pauseButton.onclick = function () {
+        debugPaused = !debugPaused;
+        if (debugPaused) pauseButton.textContent = "RESUME UPDATES";
+        else render();
+      };
+      debugHead.appendChild(pauseButton);
+      debug.appendChild(debugHead);
+      debug.appendChild(el("pre", "", JSON.stringify({
+        selectedHardwareSource: hardwareSource,
+        game: game,
+        afterburner: afterburner,
+        lhm: lhm,
+        pc: pc,
+      }, null, 2)));
+      dashboard.appendChild(debug);
+    }
+    drawChart(performance.canvas, performance.history);
+  }
+
+  if (window.phonebox && typeof phonebox.on === "function") {
+    phonebox.on("state", function (state) {
+      gameState = state;
+      render();
+    });
+    phonebox.on("push", function (event) {
+      if (event && event.key)
+        pushCache[event.key] = event.value !== undefined ? event.value : event.data;
+      else if (event && typeof event === "object")
+        Object.assign(pushCache, event);
+      render();
+    });
+  }
+  setInterval(render, 1000);
+  render();
+</script>
