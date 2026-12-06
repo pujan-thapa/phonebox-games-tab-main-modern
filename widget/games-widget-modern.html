@@ -225,14 +225,30 @@
     font-weight: 700;
     white-space: nowrap;
   }
-  .gw-source-select {
-    max-width: 190px;
+  .gw-source-buttons {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+  .gw-source-button {
     padding: 4px 7px;
     border: 1px solid #29384b;
     border-radius: 7px;
     background: #111a27;
     color: #c2d0df;
     font: 800 9px "Segoe UI", Inter, Roboto, sans-serif;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .gw-source-button:hover,
+  .gw-source-button:focus-visible {
+    border-color: #46c5d6;
+  }
+  .gw-source-button.active {
+    border-color: #46c5d6;
+    background: #15313a;
+    color: #a6f2fa;
   }
   .gw-game-id {
     display: grid;
@@ -788,7 +804,8 @@
   var debugPaused = false;
   var hardwareSource = "afterburner";
   try {
-    hardwareSource = window.localStorage.getItem("phoneboxGamesHardwareSource") === "lhm" ? "lhm" : "afterburner";
+    var savedHardwareSource = window.localStorage.getItem("phoneboxGamesHardwareSource");
+    hardwareSource = savedHardwareSource === "lhm" ? "lhm" : "afterburner";
   } catch (error) {
     console.warn("Could not load the saved hardware telemetry source.", error);
   }
@@ -1118,16 +1135,20 @@
     var temp = num(ab.gpuTemp);
     var hot = num(ab.gpuHotspot);
     var memTemp = num(ab.gpuMemTemp);
+    var memJunction = num(ab.gpuMemJunctionTemp);
+    var shownMemTemp = memJunction !== null ? memJunction : memTemp;
+    var memLabel = memJunction !== null ? "MEM JCT" : "MEM";
     var clock = num(ab.gpuClock);
     var power = num(ab.gpuPower);
     var used = num(ab.gpuVramUsedGb);
     var processUsed = num(ab.gpuVramProcessGb);
     var total = num(ab.gpuVramTotalGb);
-    var card = makeCard("GPU", usage, "%", usage, isHot(temp) || isHot(hot) || isHot(memTemp) ? "#fb6479" : "#47d7e6");
+    var card = makeCard("GPU", usage, "%", usage, isHot(temp) || isHot(hot) || isHot(shownMemTemp) ? "#fb6479" : "#47d7e6");
     var chips = [];
     if (temp !== null) chips.push(metricChip("GPU", temp, "°C", temp, "gpu-temp"));
     if (hot !== null) chips.push(metricChip("HOT", hot, "°C", hot, "gpu-hotspot"));
-    if (memTemp !== null) chips.push(metricChip("MEM", memTemp, "°C", memTemp, "gpu-memory-temp"));
+    if (shownMemTemp !== null)
+      chips.push(metricChip(memLabel, shownMemTemp, "°C", shownMemTemp, memJunction !== null ? "gpu-memory-junction" : "gpu-memory-temp"));
     if (clock !== null) chips.push(metricChip("CORE", clock, " MHz"));
     if (power !== null) chips.push(metricChip("PWR", power, " W"));
     addMetricChips(card, chips);
@@ -1152,16 +1173,16 @@
     return card;
   }
 
-  function addCpuCard(ab) {
+  function addCpuCard(ab, showUnavailable) {
     var usage = num(ab.cpuUsage);
     var temp = num(ab.cpuTemp);
     var clock = num(ab.cpuClock);
     var power = num(ab.cpuPower);
     var card = makeCard("CPU", usage, "%", usage, isHot(temp) ? "#fb6479" : "#aa8cff");
     addMetricChips(card, [
-      temp === null ? null : metricChip("TEMP", temp, "°C", temp, "cpu-temp"),
-      clock === null ? null : metricChip("CLK", clock, " MHz"),
-      power === null ? null : metricChip("PWR", power, " W"),
+      temp === null ? (showUnavailable ? { text: "TEMP N/A" } : null) : metricChip("TEMP", temp, "°C", temp, "cpu-temp"),
+      clock === null ? (showUnavailable ? { text: "CLK N/A" } : null) : metricChip("CLK", clock, " MHz"),
+      power === null ? (showUnavailable ? { text: "PWR N/A" } : null) : metricChip("PWR", power, " W"),
     ]);
     return card;
   }
@@ -1176,16 +1197,23 @@
     var chips = [];
     if (used !== null)
       chips.push({ text: "USED " + used.toFixed(1) + (total !== null ? " / " + total.toFixed(1) + " GB" : " GB") });
-    if (temp !== null) chips.push(metricChip("TEMP", temp, "°C", temp, "ram-temp"));
+    if (temp !== null) chips.push(metricChip("DIMM", temp, "°C", temp, "ram-temp"));
     addMetricChips(card, chips);
     return card;
   }
 
-  function addDriveRow(parent, name, drive, temperature) {
-    if (!drive) return;
+  function addDriveRow(parent, name, drive, temperatures, showUnavailable) {
+    var hasTemperature = temperatures.some(function (reading) {
+      return num(reading.value) !== null;
+    });
+    if (!drive && !hasTemperature && !showUnavailable) return;
+    drive = drive || {};
     var used = num(drive.usedGb);
     var total = num(drive.totalGb);
     var percent = used !== null && total !== null && total > 0 ? used / total * 100 : null;
+    var temperatureIsHot = temperatures.some(function (reading) {
+      return isHot(reading.value);
+    });
     var row = el("div", "gw-drive");
     var head = el("div", "gw-drive-head");
     head.appendChild(el("span", "", name + (drive.name ? " · " + drive.name : "")));
@@ -1193,31 +1221,46 @@
       ? used.toFixed(0) + " / " + total.toFixed(0) + " GB"
       : "—"));
     row.appendChild(head);
-    addBar(row, percent, isHot(temperature) ? "#fb6479" : "#efb85c", percent === null ? "—" : percent.toFixed(0) + "%");
+    addBar(row, percent, temperatureIsHot ? "#fb6479" : "#efb85c", percent === null ? "—" : percent.toFixed(0) + "%");
     var sub = el("div", "gw-drive-sub");
-    if (temperature !== null && temperature !== undefined) {
-      var max = peak(name + "-temp", temperature);
+    temperatures.forEach(function (reading) {
+      var temperature = num(reading.value);
+      if (temperature === null) {
+        if (showUnavailable)
+          addChip(sub, reading.label + " N/A", "", "Not reported by the selected hardware source");
+        return;
+      }
+      var max = peak(name + "-" + reading.key, temperature);
       addChip(
         sub,
-        name + " " + Math.round(temperature) + "°C · MAX " + max + "°C",
+        reading.label + " " + Math.round(temperature) + "°C · MAX " + max + "°C",
         isHot(temperature) || isHot(max) ? "hot" : "",
-        "Maximum " + name + " temperature: " + max + "°C"
+        "Maximum " + reading.label + " temperature: " + max + "°C"
       );
-    }
+    });
     row.appendChild(sub);
     parent.appendChild(row);
   }
 
-  function addStorageCard(ab, pc) {
+  function addStorageCard(ab, pc, showUnavailable) {
     var card = el("section", "gw-hw-card");
     var head = el("div", "gw-hw-head");
     head.appendChild(el("span", "gw-hw-title", "STORAGE"));
     head.appendChild(el("span", "gw-hw-value", "DISK"));
     card.appendChild(head);
     var disks = Array.isArray(pc.disks) ? pc.disks : [];
-    addDriveRow(card, "SSD", disks[0], num(ab.ssdCompTemp) !== null ? num(ab.ssdCompTemp) : num(ab.ssdTemp1));
-    addDriveRow(card, "HDD", disks[1], num(ab.hddTemp));
-    if (!disks.length) card.appendChild(el("div", "gw-empty", "Drive usage unavailable"));
+    var ssdTemperatures = [
+      { label: "SSD COMPOSITE", key: "composite", value: ab.ssdCompTemp },
+      { label: "SSD #1", key: "temp1", value: ab.ssdTemp1 },
+    ];
+    var hddTemperatures = [
+      { label: "HDD", key: "temp", value: ab.hddTemp },
+    ];
+    addDriveRow(card, "SSD", disks[0], ssdTemperatures, showUnavailable);
+    addDriveRow(card, "HDD", disks[1], hddTemperatures, showUnavailable && !!disks[1]);
+    if (!disks.length && !showUnavailable && !ssdTemperatures.some(function (reading) { return num(reading.value) !== null; }) &&
+        !hddTemperatures.some(function (reading) { return num(reading.value) !== null; }))
+      card.appendChild(el("div", "gw-empty", "Drive usage unavailable"));
     return card;
   }
 
@@ -1293,31 +1336,39 @@
     var hardware = el("section", "gw-hardware");
     var hardwareHead = el("div", "gw-hardware-head");
     hardwareHead.appendChild(el("span", "gw-section-title", "Hardware telemetry"));
-    var sourceSelect = el("select", "gw-source-select");
-    sourceSelect.setAttribute("aria-label", "Hardware telemetry source");
-    var afterburnerOption = el("option", "", "MSI Afterburner");
-    afterburnerOption.value = "afterburner";
-    sourceSelect.appendChild(afterburnerOption);
-    var lhmOption = el("option", "", "LibreHardwareMonitor");
-    lhmOption.value = "lhm";
-    sourceSelect.appendChild(lhmOption);
-    sourceSelect.value = hardwareSource;
-    sourceSelect.onchange = function () {
-      hardwareSource = sourceSelect.value === "lhm" ? "lhm" : "afterburner";
-      try {
-        window.localStorage.setItem("phoneboxGamesHardwareSource", hardwareSource);
-      } catch (error) {
-        console.error("Could not save the hardware telemetry source.", error);
-      }
-      render();
-    };
-    hardwareHead.appendChild(sourceSelect);
+    var sourceButtons = el("div", "gw-source-buttons");
+    sourceButtons.setAttribute("role", "group");
+    sourceButtons.setAttribute("aria-label", "Hardware telemetry source");
+    [
+      { value: "afterburner", label: "MSI Afterburner" },
+      { value: "lhm", label: "LibreHardwareMonitor" },
+    ].forEach(function (source) {
+      var sourceButton = el(
+        "button",
+        "gw-source-button" + (hardwareSource === source.value ? " active" : ""),
+        source.label
+      );
+      sourceButton.type = "button";
+      sourceButton.setAttribute("aria-pressed", hardwareSource === source.value ? "true" : "false");
+      sourceButton.onclick = function () {
+        hardwareSource = source.value;
+        try {
+          window.localStorage.setItem("phoneboxGamesHardwareSource", hardwareSource);
+        } catch (error) {
+          console.error("Could not save the hardware telemetry source.", error);
+        }
+        render();
+      };
+      sourceButtons.appendChild(sourceButton);
+    });
+    hardwareHead.appendChild(sourceButtons);
     hardware.appendChild(hardwareHead);
     var hardwareGrid = el("div", "gw-hardware-grid");
+    var showUnavailable = hardwareSource === "lhm";
     hardwareGrid.appendChild(addGpuCard(ab));
-    hardwareGrid.appendChild(addCpuCard(ab));
+    hardwareGrid.appendChild(addCpuCard(ab, showUnavailable));
     hardwareGrid.appendChild(addMemoryCard(ab, pc));
-    hardwareGrid.appendChild(addStorageCard(ab, pc));
+    hardwareGrid.appendChild(addStorageCard(ab, pc, showUnavailable));
     hardware.appendChild(hardwareGrid);
     dashboard.appendChild(hardware);
 

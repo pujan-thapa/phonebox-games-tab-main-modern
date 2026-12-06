@@ -43,8 +43,8 @@ played most this week.
 ### Install and open the Games page
 
 1. Download and extract this repository (or clone it).
-2. Open PowerShell in the extracted project folder—the folder containing `install.ps1`—as your normal Windows user.
-   Do not run it as Administrator.
+2. Open PowerShell in the extracted project folder—the folder containing `install.ps1`—as the same Windows user who uses
+   PhoneBox, and run it as Administrator. Approve the UAC prompt.
 3. Run:
 
    ```powershell
@@ -54,8 +54,8 @@ played most this week.
    The execution-policy bypass applies only to this PowerShell process; it does not change your system policy.
    The installer builds the collector into `bin\` if it is missing or out of date, backs up your PhoneBox settings to
    `%LOCALAPPDATA%\PhoneBoxGamesTab\`, adds the **Games** page and automatic **Game running → Games tab** rule, and
-   creates the **PhoneBox Games Tab** scheduled task. The task starts the collector now and at your next logon, and
-   restarts it if it crashes.
+   creates the **PhoneBox Games Tab** scheduled task with the highest run level so LibreHardwareMonitor can access
+   hardware sensors. The task starts the collector now and at your next logon, and restarts it if it crashes.
 4. Refresh or reopen PhoneBox and open the **Games** page. Start a game; the page should show its status and FPS.
 5. In **Hardware telemetry**, choose **MSI Afterburner** or **LibreHardwareMonitor**. Your choice is saved in that
    browser on that device; choose it separately on other phones/browsers.
@@ -68,7 +68,7 @@ The installer normally detects the PhoneBox agent port. For a custom port, use `
 | Data | What must be running or configured |
 |---|---|
 | Game detection and per-game FPS | RTSS, with application detection enabled for the game. This is always required; the hardware dropdown does not change it. |
-| MSI Afterburner hardware data | Start MSI Afterburner and select it in the widget. Enable the sensors you want under **Settings → Monitoring**. Sensor and FPS low metrics depend on what Afterburner reports. |
+| MSI Afterburner hardware data | Start MSI Afterburner and select it in the widget. Enable the sensors you want under **Settings → Monitoring**. The mapping recognizes GPU memory/junction and DIMM temperatures, plus SSD `Composite Temperature` and `Temperature #1` when Afterburner exposes them. The widget labels the latter two **SSD composite** and **SSD #1**. Sensor and FPS low metrics depend on what Afterburner reports. |
 | LibreHardwareMonitor hardware data | Select it in the widget. Its sensor library is bundled in the collector, so a separate LHM app is not required. The sensors it can read depend on your hardware, drivers, and permissions. |
 
 The selected source is used as-is: if it is offline or does not provide a particular sensor, that reading stays unavailable
@@ -76,17 +76,27 @@ The selected source is used as-is: if it is offline or does not provide a partic
 lows are shown when their sources report them; Afterburner provides the low metrics when available.
 The widget defaults to MSI Afterburner, so select LibreHardwareMonitor explicitly if you are not running Afterburner.
 
+Sensor names and source identifiers are mapped in `collector\telemetry-mappings.json`. Add or edit a rule there to
+recognize another label; the collector copies the file to `bin\telemetry-mappings.json` when it is published. Afterburner
+rules can match source IDs, sensor names, and units; LHM rules can match hardware type/ID, sensor type, and names.
+`scale`, `aggregation`, and exclusion fields handle unit conversions and threshold sensors. Restart the collector after
+editing the copied file. RTSS's FPS/frame-time shared-memory layout is in the same file; RTSS supplies game performance
+data, not hardware temperatures.
+
 ### Confirm that it is working
 
 With RTSS running, open PowerShell in the project folder and run:
 
 ```powershell
-.\bin\PhoneBoxGamesTab.exe --test
+dotnet .\bin\PhoneBoxGamesTab.dll --test
 ```
 
-For five seconds this lists the processes RTSS reports with FPS and prints readings from both hardware providers. If the
-game is missing from this output, check its RTSS application profile. If it appears here but not on the Games page,
-check game-detection rules below and the collector log at `%LOCALAPPDATA%\PhoneBoxGamesTab\collector.log`.
+For five seconds this lists the processes RTSS reports with FPS and prints readings from both hardware readers,
+including the `Afterburner drives` line for SSD composite and SSD #1 when available. If those values are unavailable,
+confirm Afterburner exposes the sensors in **Settings → Monitoring** and check the matching rules in
+`collector\telemetry-mappings.json`. If the game is missing from this output, check its RTSS application profile. If it
+appears here but not on the Games page, check game-detection rules below and the collector log at
+`%LOCALAPPDATA%\PhoneBoxGamesTab\collector.log`.
 
 To remove the integration, run `.\install.ps1 -Uninstall`. This removes the scheduled task, Games page, and rule; it
 keeps the collector files, play history, and settings backups. History and backups are in
@@ -120,20 +130,22 @@ explains the lists step by step.
 ## How it works
 
 ```
-game ──FPS/frame time──▶ RTSS shared memory ──▶ PhoneBoxGamesTab.exe ──POST /api/push/game (1/s)──▶ PhoneBox agent ──▶ phone
+game ──FPS/frame time──▶ RTSS shared memory ──▶ PhoneBoxGamesTab ──POST /api/push/game (1/s)──▶ PhoneBox agent ──▶ phone
 MSI Afterburner ──hardware sensors──▶ MAHM shared memory ──▶ /api/push/afterburner ─┐
 Bundled LHM library ──hardware sensors──────────────────────▶ /api/push/lhm ─────────┴──▶ source selector
                                                             └──POST /api/push/playing (ttl 15 s)──▶ rule: open the Games tab
 ```
 
 - `collector/`: the collector (C#, .NET 10). It reads `RTSSSharedMemoryV2`, `MAHMSharedMemory`, and
-  LibreHardwareMonitorLib. RTSS supplies per-process FPS/frame time; available 1% / 0.1% lows come from Afterburner.
+  LibreHardwareMonitorLib. `telemetry-mappings.json` contains their editable source layouts and sensor-name rules.
+  RTSS supplies per-process FPS/frame time; available 1% / 0.1% lows come from Afterburner.
 - `widget/games-widget-modern.html`: the modern Custom HTML widget. Its hardware-source selector chooses the Afterburner
   or LHM collector push; RTSS game/FPS data is independent. PhoneBox's `state.pc` supplies drive-capacity and RAM context.
 - History (sessions of 1 minute or more) stays on your PC, in `%LOCALAPPDATA%\PhoneBoxGamesTab\history.json`.
 
-Command-line options of `bin\PhoneBoxGamesTab.exe`: `--port <n>`, `--console` (prints the state every second),
-`--test` (prints RTSS-reported FPS by process and both hardware providers for 5 seconds), `--force <exe>` (treats that program as the game).
+Command-line options for `PhoneBoxGamesTab.dll`: `dotnet .\bin\PhoneBoxGamesTab.dll --port <n>`,
+`--console` (prints the state every second), `--test` (prints RTSS-reported FPS by process and both hardware readers
+for 5 seconds), and `--force <exe>` (treats that program as the game).
 
 ## Privacy
 
@@ -156,9 +168,9 @@ playing and your Windows language and region.
 |---|---|
 | Game not detected | Add its folder to `folders.txt` or its `.exe` to `include.txt`; keep the game window in front. |
 | An app shows up as a game | Add its `.exe` to `ignore.txt` (its old sessions leave the history on the next start). |
-| "FPS unavailable" | Start RTSS, then run `bin\PhoneBoxGamesTab.exe --test` to check RTSS frame data. For missing hardware readings, select the other source or enable the relevant Afterburner sensor. |
+| "FPS unavailable" | Start RTSS, then run `dotnet .\bin\PhoneBoxGamesTab.dll --test` to check RTSS frame data. For missing hardware readings, select the other source or enable the relevant Afterburner sensor. |
 | Nothing updates | Check that the task **PhoneBox Games Tab** is running and read `%LOCALAPPDATA%\PhoneBoxGamesTab\collector.log`. |
-| Which programs report FPS? | `bin\PhoneBoxGamesTab.exe --test` |
+| Which programs report FPS? | `dotnet .\bin\PhoneBoxGamesTab.dll --test` |
 
 Known limits: Steam writes its total hours when a game closes, so during a session the tab adds the current session on
 top. The FPS shown is the rate at which the game presents frames (like PresentMon's "FPS"), not what a variable-refresh

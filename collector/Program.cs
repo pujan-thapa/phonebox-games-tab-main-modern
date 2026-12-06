@@ -3,7 +3,7 @@
 // which game it is (Steam, Epic, Xbox/Game Pass or a plain .exe), tracks play time and sends everything to PhoneBox.
 // While a game runs it also keeps /api/push/playing on (ttl 15 s), so a PhoneBox rule can open the Games tab.
 //
-// RTSS and either selected hardware monitor must be available. No administrator rights are needed.
+// RTSS is required for game FPS. Hardware sensors come from the selected provider; LHM access may require elevation.
 //
 // Usage: PhoneBoxGamesTab.exe [--port 8765] [--console] [--test] [--force <exe>]
 //   --port     port of the PhoneBox agent's local API (default 8765; the installer passes the one in use)
@@ -19,6 +19,7 @@ using System.Net.Http.Headers;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using LibreHardwareMonitor.Hardware;
 
@@ -42,13 +43,23 @@ static class Program
         }
         Directory.CreateDirectory(DataDir);
 
-        if (args.Contains("--test")) return Test();
+        if (args.Contains("--test"))
+        {
+            TelemetryMappings.Initialize();
+            return Test();
+        }
 
         using var mutex = new Mutex(true, @"Local\PhoneBoxGamesTab", out bool first);
         if (!first) { Console.Error.WriteLine("A collector is already running for this Windows user."); return 2; }
 
         try { _log = new StreamWriter(new FileStream(Path.Combine(DataDir, "collector.log"), FileMode.Create, FileAccess.Write, FileShare.Read)) { AutoFlush = true }; } catch { }
         Log($"start: agent port {port}, user {Environment.UserName}");
+        try { TelemetryMappings.Initialize(); }
+        catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
+        {
+            Log("Telemetry mapping load failed: " + ex.Message);
+            return 1;
+        }
 
         var tracker = new Tracker(port);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => tracker.Stop();
@@ -81,12 +92,14 @@ static class Program
             }
             if (!sensors.Available) Console.WriteLine(Afterburner.LastIssue ?? "Afterburner shared memory is unavailable.");
             Console.WriteLine($"Afterburner: CPU {Sensor(sensors.CpuUsage)}% {Sensor(sensors.CpuTemp)}° {Sensor(sensors.CpuClock)} MHz, GPU {Sensor(sensors.GpuUsage)}% {Sensor(sensors.GpuTemp)}° {Sensor(sensors.GpuClock)} MHz");
+            Console.WriteLine($"Afterburner RAM: {Sensor(sensors.RamUsedGb)} GB used, {Sensor(sensors.RamTemp)}°");
+            Console.WriteLine($"Afterburner drives: SSD composite {Sensor(sensors.SsdCompTemp)}° #1 {Sensor(sensors.SsdTemp1)}° HDD {Sensor(sensors.HddTemp)}°");
             Console.WriteLine($"VRAM: GPU total {Sensor(sensors.GpuVramUsedGb * 1024)} MB / {Sensor(sensors.GpuVramTotalGb, "0.00")} GB; process {Sensor(sensors.GpuVramProcessGb * 1024)} MB");
             if (!lhm.Available) Console.WriteLine(Lhm.LastIssue ?? "LibreHardwareMonitor is unavailable.");
             Console.WriteLine($"LHM CPU: {Sensor(lhm.CpuUsage)}% {Sensor(lhm.CpuTemp)}° {Sensor(lhm.CpuClock)} MHz {Sensor(lhm.CpuPower)} W");
             Console.WriteLine($"LHM RAM: {Sensor(lhm.RamUsedGb)} / {Sensor(lhm.RamTotalGb)} GB {Sensor(lhm.RamUsagePct)}% {Sensor(lhm.RamTemp)}°");
-            Console.WriteLine($"LHM GPU: {Sensor(lhm.GpuUsage)}% {Sensor(lhm.GpuTemp)}° hot {Sensor(lhm.GpuHotspot)}° mem {Sensor(lhm.GpuMemTemp)}° {Sensor(lhm.GpuClock)} MHz {Sensor(lhm.GpuPower)} W VRAM {Sensor(lhm.GpuVramUsedGb)} / {Sensor(lhm.GpuVramTotalGb)} GB");
-            Console.WriteLine($"LHM drives: SSD {Sensor(lhm.SsdTemp1)}° HDD {Sensor(lhm.HddTemp)}°");
+            Console.WriteLine($"LHM GPU: {Sensor(lhm.GpuUsage)}% {Sensor(lhm.GpuTemp)}° hot {Sensor(lhm.GpuHotspot)}° mem {Sensor(lhm.GpuMemTemp)}° junction {Sensor(lhm.GpuMemJunctionTemp)}° {Sensor(lhm.GpuClock)} MHz {Sensor(lhm.GpuPower)} W VRAM {Sensor(lhm.GpuVramUsedGb)} / {Sensor(lhm.GpuVramTotalGb)} GB");
+            Console.WriteLine($"LHM drives: SSD composite {Sensor(lhm.SsdCompTemp)}° #1 {Sensor(lhm.SsdTemp1)}° HDD {Sensor(lhm.HddTemp)}°");
         }
         Lhm.Close();
         return 0;
@@ -99,12 +112,359 @@ static class Program
     public static string AppPath(string name) => Path.Combine(AppDir, name);
 }
 
+enum SensorTarget
+{
+    CpuUsage, CpuTemp, CpuClock, CpuPower,
+    RamUsedGb, RamTotalGb, RamUsagePct, RamAvailableGb, RamTemp,
+    GpuUsage, GpuTemp, GpuHotspot, GpuMemTemp, GpuMemJunctionTemp, GpuClock, GpuPower,
+    GpuVramUsedGb, GpuVramProcessGb, GpuVramTotalGb,
+    SsdCompTemp, SsdTemp1, HddTemp,
+    FpsAvg, FpsLow1, FpsLow01
+}
+
+enum SensorAggregation { Max, Replace }
+
+sealed class SensorMappingRule
+{
+    public SensorTarget Target { get; set; }
+    public string? SourceId { get; set; }
+    [JsonIgnore] public uint? ParsedSourceId { get; set; }
+    public string[] NameContainsAny { get; set; } = [];
+    public string[] NameContainsAll { get; set; } = [];
+    public string[] NameEqualsAny { get; set; } = [];
+    public string[] UnitContainsAny { get; set; } = [];
+    public string[] UnitEqualsAny { get; set; } = [];
+    public string[] ExcludeNameContains { get; set; } = [];
+    public string[] HardwareTypes { get; set; } = [];
+    public string[] SensorTypes { get; set; } = [];
+    public string[] HardwareNameContainsAny { get; set; } = [];
+    public string[] HardwareIdContainsAny { get; set; } = [];
+    public string[] ExcludeHardwareNameContains { get; set; } = [];
+    public double Scale { get; set; } = 1;
+    public double? MinimumValue { get; set; }
+    public SensorAggregation Aggregation { get; set; } = SensorAggregation.Max;
+}
+
+sealed class RtssMapping
+{
+    public string SharedMemoryName { get; set; } = "";
+    public string Signature { get; set; } = "";
+    [JsonIgnore] public uint ParsedSignature { get; set; }
+    public string MinimumVersion { get; set; } = "";
+    [JsonIgnore] public uint ParsedMinimumVersion { get; set; }
+    public int HeaderMinimumSize { get; set; }
+    public int SignatureOffset { get; set; }
+    public int VersionOffset { get; set; }
+    public int EntrySizeOffset { get; set; }
+    public int EntriesOffsetOffset { get; set; }
+    public int EntryCountOffset { get; set; }
+    public int EntryMinimumSize { get; set; }
+    public int PidOffset { get; set; }
+    public int Time0Offset { get; set; }
+    public int Time1Offset { get; set; }
+    public int FramesOffset { get; set; }
+    public int MaximumEntries { get; set; }
+    public int MaximumEntryAgeMs { get; set; }
+}
+
+sealed class AfterburnerMapping
+{
+    public string SharedMemoryName { get; set; } = "";
+    public string Signature { get; set; } = "";
+    [JsonIgnore] public uint ParsedSignature { get; set; }
+    public string MinimumVersion { get; set; } = "";
+    [JsonIgnore] public uint ParsedMinimumVersion { get; set; }
+    public int HeaderMinimumSize { get; set; }
+    public int SignatureOffset { get; set; }
+    public int VersionOffset { get; set; }
+    public int HeaderSizeOffset { get; set; }
+    public int EntryCountOffset { get; set; }
+    public int EntrySizeOffset { get; set; }
+    public int GpuCountOffset { get; set; }
+    public int GpuEntrySizeOffset { get; set; }
+    public int SensorEntryMinimumSize { get; set; }
+    public int MaximumSensorEntries { get; set; }
+    public int NameOffset { get; set; }
+    public int NameLength { get; set; }
+    public int UnitOffset { get; set; }
+    public int UnitLength { get; set; }
+    public int ValueOffset { get; set; }
+    public int GpuOffset { get; set; }
+    public int SourceIdOffset { get; set; }
+    public int GpuMemoryOffset { get; set; }
+    public int MaximumGpuCount { get; set; }
+    public List<SensorMappingRule> SensorRules { get; set; } = [];
+    public List<GpuMemoryFallback> GpuMemoryFallbacks { get; set; } = [];
+}
+
+sealed class GpuMemoryFallback
+{
+    public string AdapterContains { get; set; } = "";
+    public double TotalGb { get; set; }
+}
+
+sealed class TelemetryMappingFile
+{
+    public RtssMapping Rtss { get; set; } = new();
+    public AfterburnerMapping Afterburner { get; set; } = new();
+    public List<SensorMappingRule> Lhm { get; set; } = [];
+}
+
+static class TelemetryMappings
+{
+    static TelemetryMappingFile? _mapping;
+    public static TelemetryMappingFile Current =>
+        _mapping ?? throw new InvalidOperationException("Telemetry mappings have not been loaded.");
+
+    public static void Initialize()
+    {
+        var path = Program.AppPath("telemetry-mappings.json");
+        var json = File.ReadAllText(path);
+        _mapping = JsonSerializer.Deserialize<TelemetryMappingFile>(json, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            Converters = { new JsonStringEnumConverter() },
+        }) ?? throw new InvalidDataException($"Telemetry mapping file is empty: {path}");
+        if (_mapping.Rtss is null || _mapping.Afterburner is null || _mapping.Lhm is null ||
+            _mapping.Afterburner.SensorRules is null || _mapping.Afterburner.GpuMemoryFallbacks is null)
+            throw new InvalidDataException($"Required mapping sections are missing in {path}");
+        Validate(_mapping, path);
+    }
+
+    static void Validate(TelemetryMappingFile mapping, string path)
+    {
+        static uint ParseHex(string value, string field, string path)
+        {
+            var digits = value.StartsWith("0x", StringComparison.OrdinalIgnoreCase) ? value[2..] : value;
+            var style = value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+                ? System.Globalization.NumberStyles.HexNumber
+                : System.Globalization.NumberStyles.Integer;
+            if (!uint.TryParse(digits, style, System.Globalization.CultureInfo.InvariantCulture, out var parsed))
+                throw new InvalidDataException($"Invalid {field} in telemetry mapping file: {path}");
+            return parsed;
+        }
+
+        static void ValidateRules(IEnumerable<SensorMappingRule> rules, string provider, string path)
+        {
+            foreach (var rule in rules)
+            {
+                if (rule is null ||
+                    rule.NameContainsAny is null || rule.NameContainsAll is null || rule.NameEqualsAny is null ||
+                    rule.UnitContainsAny is null || rule.UnitEqualsAny is null || rule.ExcludeNameContains is null ||
+                    rule.HardwareTypes is null || rule.SensorTypes is null || rule.HardwareNameContainsAny is null ||
+                    rule.HardwareIdContainsAny is null || rule.ExcludeHardwareNameContains is null)
+                    throw new InvalidDataException($"Incomplete {provider} rule in telemetry mapping file: {path}");
+
+                if (!double.IsFinite(rule.Scale) || rule.Scale <= 0 ||
+                    rule.MinimumValue is { } minimum && !double.IsFinite(minimum))
+                    throw new InvalidDataException($"Invalid scale or minimum value for {provider} {rule.Target} in {path}");
+                if (rule.SourceId is not null)
+                    rule.ParsedSourceId = ParseHex(rule.SourceId, $"{provider} source ID", path);
+                if (rule.ParsedSourceId is null &&
+                    rule.NameContainsAny.Length + rule.NameContainsAll.Length + rule.NameEqualsAny.Length +
+                    rule.HardwareTypes.Length + rule.SensorTypes.Length + rule.HardwareNameContainsAny.Length +
+                    rule.HardwareIdContainsAny.Length == 0)
+                    throw new InvalidDataException($"Unmatched {provider} rule for {rule.Target} in {path}");
+            }
+        }
+
+        static bool Fits(int offset, int width, int limit) =>
+            offset >= 0 && width > 0 && (long)offset + width <= limit;
+
+        if (string.IsNullOrWhiteSpace(mapping.Rtss.SharedMemoryName) ||
+            string.IsNullOrWhiteSpace(mapping.Afterburner.SharedMemoryName))
+            throw new InvalidDataException($"RTSS or Afterburner shared-memory name is missing in {path}");
+
+        mapping.Rtss.ParsedSignature = ParseHex(mapping.Rtss.Signature, "RTSS signature", path);
+        mapping.Rtss.ParsedMinimumVersion = ParseHex(mapping.Rtss.MinimumVersion, "RTSS minimum version", path);
+        mapping.Afterburner.ParsedSignature = ParseHex(mapping.Afterburner.Signature, "Afterburner signature", path);
+        mapping.Afterburner.ParsedMinimumVersion = ParseHex(mapping.Afterburner.MinimumVersion, "Afterburner minimum version", path);
+
+        if (mapping.Rtss.HeaderMinimumSize < 20 || mapping.Rtss.EntryMinimumSize <= 0 ||
+            mapping.Rtss.MaximumEntries <= 0 || mapping.Rtss.MaximumEntryAgeMs <= 0 ||
+            mapping.Afterburner.HeaderMinimumSize < 32 || mapping.Afterburner.SensorEntryMinimumSize <= 0 ||
+            mapping.Afterburner.MaximumSensorEntries <= 0 || mapping.Afterburner.MaximumGpuCount <= 0 ||
+            mapping.Afterburner.NameLength <= 0 || mapping.Afterburner.UnitLength <= 0 ||
+            mapping.Afterburner.GpuMemoryOffset < 0)
+            throw new InvalidDataException($"Invalid shared-memory layout in telemetry mapping file: {path}");
+
+        var rtss = mapping.Rtss;
+        if (!Fits(rtss.SignatureOffset, 4, rtss.HeaderMinimumSize) ||
+            !Fits(rtss.VersionOffset, 4, rtss.HeaderMinimumSize) ||
+            !Fits(rtss.EntrySizeOffset, 4, rtss.HeaderMinimumSize) ||
+            !Fits(rtss.EntriesOffsetOffset, 4, rtss.HeaderMinimumSize) ||
+            !Fits(rtss.EntryCountOffset, 4, rtss.HeaderMinimumSize) ||
+            !Fits(rtss.PidOffset, 4, rtss.EntryMinimumSize) ||
+            !Fits(rtss.Time0Offset, 4, rtss.EntryMinimumSize) ||
+            !Fits(rtss.Time1Offset, 4, rtss.EntryMinimumSize) ||
+            !Fits(rtss.FramesOffset, 4, rtss.EntryMinimumSize))
+            throw new InvalidDataException($"Invalid RTSS offsets in telemetry mapping file: {path}");
+
+        var afterburner = mapping.Afterburner;
+        if (!Fits(afterburner.SignatureOffset, 4, afterburner.HeaderMinimumSize) ||
+            !Fits(afterburner.VersionOffset, 4, afterburner.HeaderMinimumSize) ||
+            !Fits(afterburner.HeaderSizeOffset, 4, afterburner.HeaderMinimumSize) ||
+            !Fits(afterburner.EntryCountOffset, 4, afterburner.HeaderMinimumSize) ||
+            !Fits(afterburner.EntrySizeOffset, 4, afterburner.HeaderMinimumSize) ||
+            !Fits(afterburner.GpuCountOffset, 4, afterburner.HeaderMinimumSize) ||
+            !Fits(afterburner.GpuEntrySizeOffset, 4, afterburner.HeaderMinimumSize) ||
+            !Fits(afterburner.NameOffset, afterburner.NameLength, afterburner.SensorEntryMinimumSize) ||
+            !Fits(afterburner.UnitOffset, afterburner.UnitLength, afterburner.SensorEntryMinimumSize) ||
+            !Fits(afterburner.ValueOffset, 4, afterburner.SensorEntryMinimumSize) ||
+            !Fits(afterburner.GpuOffset, 4, afterburner.SensorEntryMinimumSize) ||
+            !Fits(afterburner.SourceIdOffset, 4, afterburner.SensorEntryMinimumSize))
+            throw new InvalidDataException($"Invalid Afterburner offsets in telemetry mapping file: {path}");
+
+        if (afterburner.GpuMemoryFallbacks.Any(x =>
+                string.IsNullOrWhiteSpace(x.AdapterContains) || !double.IsFinite(x.TotalGb) || x.TotalGb <= 0))
+            throw new InvalidDataException($"Invalid GPU-memory fallback in telemetry mapping file: {path}");
+
+        ValidateRules(mapping.Afterburner.SensorRules, "Afterburner", path);
+        ValidateRules(mapping.Lhm, "LHM", path);
+    }
+
+    public static bool MatchesAfterburner(SensorMappingRule rule, uint sourceId, string name, string units)
+    {
+        if (rule.ParsedSourceId.HasValue && rule.ParsedSourceId.Value != sourceId) return false;
+        return MatchesText(rule, name, units);
+    }
+
+    public static bool MatchesLhm(SensorMappingRule rule, IHardware hardware, ISensor sensor)
+    {
+        if (rule.HardwareTypes.Length > 0 &&
+            !rule.HardwareTypes.Contains(hardware.HardwareType.ToString(), StringComparer.OrdinalIgnoreCase))
+            return false;
+        if (rule.SensorTypes.Length > 0 &&
+            !rule.SensorTypes.Contains(sensor.SensorType.ToString(), StringComparer.OrdinalIgnoreCase))
+            return false;
+        var hardwareName = hardware.Name.ToLowerInvariant();
+        var hardwareId = hardware.Identifier.ToString().ToLowerInvariant();
+        if (rule.HardwareNameContainsAny.Length > 0 &&
+            !rule.HardwareNameContainsAny.Any(x => hardwareName.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (rule.HardwareIdContainsAny.Length > 0 &&
+            !rule.HardwareIdContainsAny.Any(x => hardwareId.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (rule.ExcludeHardwareNameContains.Any(x => hardwareName.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        return MatchesText(rule, sensor.Name.ToLowerInvariant(), "");
+    }
+
+    static bool MatchesText(SensorMappingRule rule, string name, string units)
+    {
+        if (rule.NameEqualsAny.Length > 0 &&
+            !rule.NameEqualsAny.Any(x => name.Equals(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (rule.NameContainsAny.Length > 0 &&
+            !rule.NameContainsAny.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (rule.NameContainsAll.Any(x => !name.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (rule.ExcludeNameContains.Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (rule.UnitContainsAny.Length > 0 &&
+            !rule.UnitContainsAny.Any(x => units.Contains(x, StringComparison.OrdinalIgnoreCase)))
+            return false;
+        if (rule.UnitEqualsAny.Length > 0 &&
+            !rule.UnitEqualsAny.Contains(units, StringComparer.OrdinalIgnoreCase))
+            return false;
+        return true;
+    }
+}
+
+sealed class MetricValues
+{
+    readonly Dictionary<SensorTarget, double> _values = [];
+
+    public void Add(SensorMappingRule rule, double raw)
+    {
+        if (!double.IsFinite(raw) || rule.MinimumValue.HasValue && raw < rule.MinimumValue.Value) return;
+        var value = raw * rule.Scale;
+        if (!double.IsFinite(value)) return;
+        if (!_values.TryGetValue(rule.Target, out var existing) || rule.Aggregation == SensorAggregation.Replace)
+            _values[rule.Target] = value;
+        else
+            _values[rule.Target] = Math.Max(existing, value);
+    }
+
+    public double? Get(SensorTarget target) => _values.TryGetValue(target, out var value) ? value : null;
+
+    public void Set(SensorTarget target, double value) => _values[target] = value;
+
+    public void SetMax(SensorTarget target, double value)
+    {
+        if (!_values.TryGetValue(target, out var existing) || value > existing)
+            _values[target] = value;
+    }
+
+    public void ClearGpu()
+    {
+        _values.Remove(SensorTarget.GpuUsage);
+        _values.Remove(SensorTarget.GpuTemp);
+        _values.Remove(SensorTarget.GpuHotspot);
+        _values.Remove(SensorTarget.GpuMemTemp);
+        _values.Remove(SensorTarget.GpuMemJunctionTemp);
+        _values.Remove(SensorTarget.GpuClock);
+        _values.Remove(SensorTarget.GpuPower);
+        _values.Remove(SensorTarget.GpuVramUsedGb);
+        _values.Remove(SensorTarget.GpuVramTotalGb);
+    }
+
+    public void CopyTo(Afterburner.Sensors sensors)
+    {
+        sensors.CpuUsage = Get(SensorTarget.CpuUsage);
+        sensors.CpuTemp = Get(SensorTarget.CpuTemp);
+        sensors.CpuClock = Get(SensorTarget.CpuClock);
+        sensors.CpuPower = Get(SensorTarget.CpuPower);
+        sensors.RamUsedGb = Get(SensorTarget.RamUsedGb);
+        sensors.GpuVramTotalGb = Get(SensorTarget.GpuVramTotalGb);
+        sensors.RamTemp = Get(SensorTarget.RamTemp);
+        sensors.GpuUsage = Get(SensorTarget.GpuUsage);
+        sensors.GpuTemp = Get(SensorTarget.GpuTemp);
+        sensors.GpuHotspot = Get(SensorTarget.GpuHotspot);
+        sensors.GpuMemTemp = Get(SensorTarget.GpuMemTemp);
+        sensors.GpuMemJunctionTemp = Get(SensorTarget.GpuMemJunctionTemp);
+        sensors.GpuClock = Get(SensorTarget.GpuClock);
+        sensors.GpuPower = Get(SensorTarget.GpuPower);
+        sensors.GpuVramUsedGb = Get(SensorTarget.GpuVramUsedGb);
+        sensors.GpuVramProcessGb = Get(SensorTarget.GpuVramProcessGb);
+        sensors.SsdCompTemp = Get(SensorTarget.SsdCompTemp);
+        sensors.SsdTemp1 = Get(SensorTarget.SsdTemp1);
+        sensors.HddTemp = Get(SensorTarget.HddTemp);
+        sensors.FpsAvg = Get(SensorTarget.FpsAvg);
+        sensors.FpsLow1 = Get(SensorTarget.FpsLow1);
+        sensors.FpsLow01 = Get(SensorTarget.FpsLow01);
+    }
+
+    public void CopyTo(Lhm.Sensors sensors)
+    {
+        sensors.CpuUsage = Get(SensorTarget.CpuUsage);
+        sensors.CpuTemp = Get(SensorTarget.CpuTemp);
+        sensors.CpuClock = Get(SensorTarget.CpuClock);
+        sensors.CpuPower = Get(SensorTarget.CpuPower);
+        sensors.RamUsedGb = Get(SensorTarget.RamUsedGb);
+        sensors.RamTotalGb = Get(SensorTarget.RamTotalGb);
+        sensors.RamUsagePct = Get(SensorTarget.RamUsagePct);
+        sensors.RamAvailableGb = Get(SensorTarget.RamAvailableGb);
+        sensors.RamTemp = Get(SensorTarget.RamTemp);
+        sensors.GpuUsage = Get(SensorTarget.GpuUsage);
+        sensors.GpuTemp = Get(SensorTarget.GpuTemp);
+        sensors.GpuHotspot = Get(SensorTarget.GpuHotspot);
+        sensors.GpuMemTemp = Get(SensorTarget.GpuMemTemp);
+        sensors.GpuMemJunctionTemp = Get(SensorTarget.GpuMemJunctionTemp);
+        sensors.GpuClock = Get(SensorTarget.GpuClock);
+        sensors.GpuPower = Get(SensorTarget.GpuPower);
+        sensors.GpuVramUsedGb = Get(SensorTarget.GpuVramUsedGb);
+        sensors.GpuVramTotalGb = Get(SensorTarget.GpuVramTotalGb);
+        sensors.SsdCompTemp = Get(SensorTarget.SsdCompTemp);
+        sensors.SsdTemp1 = Get(SensorTarget.SsdTemp1);
+        sensors.HddTemp = Get(SensorTarget.HddTemp);
+    }
+}
+
 // -------------------------------------------------------------------------------- RTSS and Afterburner shared memory
 static class Rtss
 {
-    const string Name = "RTSSSharedMemoryV2";
-    const uint Signature = 0x52545353;
-    const long EntryMinimum = 280;
     static string? _lastIssue;
     public static string? LastIssue => _lastIssue;
 
@@ -112,19 +472,21 @@ static class Rtss
 
     public static Dictionary<uint, FrameStat> Read()
     {
+        var layout = TelemetryMappings.Current.Rtss;
         try
         {
-            using var map = MemoryMappedFile.OpenExisting(Name, MemoryMappedFileRights.Read);
+            using var map = MemoryMappedFile.OpenExisting(layout.SharedMemoryName, MemoryMappedFileRights.Read);
             using var view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
             long capacity = view.Capacity;
-            if (capacity < 20) return Invalid("RTSS shared memory header is truncated.");
+            if (capacity < layout.HeaderMinimumSize) return Invalid("RTSS shared memory header is truncated.");
 
-            uint signature = view.ReadUInt32(0);
-            uint version = view.ReadUInt32(4);
-            uint entrySize = view.ReadUInt32(8);
-            uint entriesOffset = view.ReadUInt32(12);
-            uint entryCount = view.ReadUInt32(16);
-            if (signature != Signature || version < 0x00020000 || entrySize < EntryMinimum || entryCount > 4096 ||
+            uint signature = view.ReadUInt32(layout.SignatureOffset);
+            uint version = view.ReadUInt32(layout.VersionOffset);
+            uint entrySize = view.ReadUInt32(layout.EntrySizeOffset);
+            uint entriesOffset = view.ReadUInt32(layout.EntriesOffsetOffset);
+            uint entryCount = view.ReadUInt32(layout.EntryCountOffset);
+            if (signature != layout.ParsedSignature || version < layout.ParsedMinimumVersion ||
+                entrySize < layout.EntryMinimumSize || entryCount > layout.MaximumEntries ||
                 entriesOffset > capacity)
                 return Invalid("RTSS shared memory header is invalid or unsupported.");
 
@@ -132,14 +494,14 @@ static class Rtss
             for (uint i = 0; i < entryCount; i++)
             {
                 long offset = entriesOffset + (long)i * entrySize;
-                if (offset < 0 || offset + EntryMinimum > capacity) break;
-                uint pid = view.ReadUInt32(offset);
-                uint time0 = view.ReadUInt32(offset + 268);
-                uint time1 = view.ReadUInt32(offset + 272);
-                uint frames = view.ReadUInt32(offset + 276);
+                if (offset < 0 || offset + layout.EntryMinimumSize > capacity) break;
+                uint pid = view.ReadUInt32(offset + layout.PidOffset);
+                uint time0 = view.ReadUInt32(offset + layout.Time0Offset);
+                uint time1 = view.ReadUInt32(offset + layout.Time1Offset);
+                uint frames = view.ReadUInt32(offset + layout.FramesOffset);
                 uint elapsed = unchecked(time1 - time0);
                 uint age = unchecked((uint)Environment.TickCount - time1);
-                if (pid == 0 || frames == 0 || elapsed == 0 || age > 5000) continue;
+                if (pid == 0 || frames == 0 || elapsed == 0 || age > layout.MaximumEntryAgeMs) continue;
 
                 double frameMs = elapsed / (double)frames;
                 double fps = frames * 1000.0 / elapsed;
@@ -182,9 +544,6 @@ static class Rtss
 
 static class Afterburner
 {
-    const string Name = "MAHMSharedMemory";
-    const uint Signature = 0x4D41484D;
-    const int EntryMinimum = 1324;
     static string? _lastIssue;
     public static string? LastIssue => _lastIssue;
 
@@ -201,6 +560,7 @@ static class Afterburner
         public double? GpuTemp { get; set; }
         public double? GpuHotspot { get; set; }
         public double? GpuMemTemp { get; set; }
+        public double? GpuMemJunctionTemp { get; set; }
         public double? GpuClock { get; set; }
         public double? GpuPower { get; set; }
         public double? GpuVramUsedGb { get; set; }
@@ -216,70 +576,46 @@ static class Afterburner
 
     public static Sensors Read()
     {
+        var layout = TelemetryMappings.Current.Afterburner;
         try
         {
-            using var map = MemoryMappedFile.OpenExisting(Name, MemoryMappedFileRights.Read);
+            using var map = MemoryMappedFile.OpenExisting(layout.SharedMemoryName, MemoryMappedFileRights.Read);
             using var view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
             long capacity = view.Capacity;
-            if (capacity < 32) return Invalid("Afterburner shared memory header is truncated.");
+            if (capacity < layout.HeaderMinimumSize) return Invalid("Afterburner shared memory header is truncated.");
 
-            uint signature = view.ReadUInt32(0);
-            uint version = view.ReadUInt32(4);
-            uint headerSize = view.ReadUInt32(8);
-            uint entryCount = view.ReadUInt32(12);
-            uint entrySize = view.ReadUInt32(16);
-            uint gpuCount = view.ReadUInt32(24);
-            uint gpuEntrySize = view.ReadUInt32(28);
-            if (signature != Signature || version < 0x00020000 || headerSize < 32 || entrySize < EntryMinimum ||
-                entryCount > 20000 || headerSize + (long)entryCount * entrySize > capacity)
+            uint signature = view.ReadUInt32(layout.SignatureOffset);
+            uint version = view.ReadUInt32(layout.VersionOffset);
+            uint headerSize = view.ReadUInt32(layout.HeaderSizeOffset);
+            uint entryCount = view.ReadUInt32(layout.EntryCountOffset);
+            uint entrySize = view.ReadUInt32(layout.EntrySizeOffset);
+            uint gpuCount = view.ReadUInt32(layout.GpuCountOffset);
+            uint gpuEntrySize = view.ReadUInt32(layout.GpuEntrySizeOffset);
+            if (signature != layout.ParsedSignature || version < layout.ParsedMinimumVersion ||
+                headerSize < layout.HeaderMinimumSize || entrySize < layout.SensorEntryMinimumSize ||
+                entryCount > layout.MaximumSensorEntries || headerSize + (long)entryCount * entrySize > capacity)
                 return Invalid("Afterburner shared memory header is invalid or unsupported.");
 
             var sensors = new Sensors { Available = true };
-            ReadGpuMemory(view, capacity, headerSize, entryCount, entrySize, gpuCount, gpuEntrySize, sensors);
+            var metrics = new MetricValues();
+            ReadGpuMemory(view, capacity, headerSize, entryCount, entrySize, gpuCount, gpuEntrySize, layout, metrics);
 
             for (uint i = 0; i < entryCount; i++)
             {
                 long offset = headerSize + (long)i * entrySize;
-                string name = ReadAscii(view, offset, 260).ToLowerInvariant();
-                string units = ReadAscii(view, offset + 260, 260).ToLowerInvariant();
-                float raw = view.ReadSingle(offset + 1300);
+                string name = ReadAscii(view, offset + layout.NameOffset, layout.NameLength).ToLowerInvariant();
+                string units = ReadAscii(view, offset + layout.UnitOffset, layout.UnitLength).ToLowerInvariant();
+                float raw = view.ReadSingle(offset + layout.ValueOffset);
                 if (!float.IsFinite(raw) || raw == float.MaxValue) continue;
-                double value = raw;
-                uint gpu = view.ReadUInt32(offset + 1316);
-                uint sourceId = view.ReadUInt32(offset + 1320);
+                uint gpu = view.ReadUInt32(offset + layout.GpuOffset);
+                uint sourceId = view.ReadUInt32(offset + layout.SourceIdOffset);
                 if (gpu != uint.MaxValue && gpu != 0) continue;
-
-                switch (sourceId)
-                {
-                    case 0x80: sensors.CpuTemp = Max(sensors.CpuTemp, value); break;
-                    case 0x90: sensors.CpuUsage = value; break;
-                    case 0xA0: sensors.CpuClock = Max(sensors.CpuClock, value); break;
-                    case 0x100: sensors.CpuPower = value; break;
-                    case 0x91 when units.Contains("mb"): sensors.RamUsedGb = value / 1024.0; break;
-                    case 0x00: sensors.GpuTemp = Max(sensors.GpuTemp, value); break;
-                    case 0x02: sensors.GpuMemTemp = Max(sensors.GpuMemTemp, value); break;
-                    case 0x20: sensors.GpuClock = Max(sensors.GpuClock, value); break;
-                    case 0x30: sensors.GpuUsage = value; break;
-                    case 0x31 when units.Contains("mb"): sensors.GpuVramUsedGb = value / 1024.0; break;
-                    case 0x35 when units.Contains("mb"): sensors.GpuVramProcessGb = value / 1024.0; break;
-                    case 0x61: sensors.GpuPower = value; break;
-                    case 0x53: sensors.FpsAvg = value; break;
-                    case 0x55: sensors.FpsLow1 = value; break;
-                    case 0x56: sensors.FpsLow01 = value; break;
-                }
-
-                if (name.Contains("hot spot") || name.Contains("hotspot"))
-                    sensors.GpuHotspot = Max(sensors.GpuHotspot, value);
-                if ((sourceId == 0xF3 || name.Contains("dimm") || name.Contains("ram")) && units.Contains("°"))
-                    sensors.RamTemp = Max(sensors.RamTemp, value);
-                if (sourceId == 0xF4 || name.Contains("ssd") || name.Contains("hdd"))
-                {
-                    if (name.Contains("composite")) sensors.SsdCompTemp = Max(sensors.SsdCompTemp, value);
-                    else if (name.Contains("temperature #1")) sensors.SsdTemp1 = Max(sensors.SsdTemp1, value);
-                    else if (name.Contains("hdd") || name.Contains("hard disk")) sensors.HddTemp = Max(sensors.HddTemp, value);
-                }
+                foreach (var rule in layout.SensorRules)
+                    if (TelemetryMappings.MatchesAfterburner(rule, sourceId, name, units))
+                        metrics.Add(rule, raw);
             }
 
+            metrics.CopyTo(sensors);
             Report(null);
             return sensors;
         }
@@ -307,24 +643,26 @@ static class Afterburner
     }
 
     static void ReadGpuMemory(MemoryMappedViewAccessor view, long capacity, uint headerSize, uint entryCount,
-        uint entrySize, uint gpuCount, uint gpuEntrySize, Sensors sensors)
+        uint entrySize, uint gpuCount, uint gpuEntrySize, AfterburnerMapping layout, MetricValues metrics)
     {
-        const int gpuMemoryOffset = 1300;
-        if (gpuEntrySize < gpuMemoryOffset + 4) return;
+        if (gpuEntrySize < layout.GpuMemoryOffset + 4) return;
         long start = headerSize + (long)entryCount * entrySize;
-        if (gpuCount > 32 || start + (long)gpuCount * gpuEntrySize > capacity) return;
+        if (gpuCount > layout.MaximumGpuCount || start + (long)gpuCount * gpuEntrySize > capacity) return;
         for (uint i = 0; i < gpuCount; i++)
         {
             long offset = start + (long)i * gpuEntrySize;
-            uint kb = view.ReadUInt32(offset + gpuMemoryOffset);
-            if (kb > 0) sensors.GpuVramTotalGb = Max(sensors.GpuVramTotalGb, kb / 1024.0 / 1024.0);
-            // Afterburner leaves dwMemAmount empty for this adapter; its NVIDIA device ID identifies the 12 GB model.
-            else if (ReadAscii(view, offset, 260).Contains("VEN_10DE&DEV_2783", StringComparison.OrdinalIgnoreCase))
-                sensors.GpuVramTotalGb = Max(sensors.GpuVramTotalGb, 12);
+            uint kb = view.ReadUInt32(offset + layout.GpuMemoryOffset);
+            if (kb > 0)
+                metrics.SetMax(SensorTarget.GpuVramTotalGb, kb / 1024.0 / 1024.0);
+            else
+            {
+                var adapterId = ReadAscii(view, offset, layout.NameLength);
+                foreach (var fallback in layout.GpuMemoryFallbacks)
+                    if (adapterId.Contains(fallback.AdapterContains, StringComparison.OrdinalIgnoreCase))
+                        metrics.SetMax(SensorTarget.GpuVramTotalGb, fallback.TotalGb);
+            }
         }
     }
-
-    static double? Max(double? old, double value) => old.HasValue ? Math.Max(old.Value, value) : value;
 
     static string ReadAscii(MemoryMappedViewAccessor view, long offset, int size)
     {
@@ -356,6 +694,7 @@ static class Afterburner
             gpuTemp = sensors.GpuTemp,
             gpuHotspot = sensors.GpuHotspot,
             gpuMemTemp = sensors.GpuMemTemp,
+            gpuMemJunctionTemp = sensors.GpuMemJunctionTemp,
             gpuClock = sensors.GpuClock,
             gpuPower = sensors.GpuPower,
             gpuVramUsedGb = sensors.GpuVramUsedGb,
@@ -410,10 +749,12 @@ static class Lhm
         public double? GpuTemp { get; set; }
         public double? GpuHotspot { get; set; }
         public double? GpuMemTemp { get; set; }
+        public double? GpuMemJunctionTemp { get; set; }
         public double? GpuClock { get; set; }
         public double? GpuPower { get; set; }
         public double? GpuVramUsedGb { get; set; }
         public double? GpuVramTotalGb { get; set; }
+        public double? SsdCompTemp { get; set; }
         public double? SsdTemp1 { get; set; }
         public double? HddTemp { get; set; }
         public int GpuPriority { get; set; }
@@ -431,10 +772,14 @@ static class Lhm
             }
 
             var issues = new List<string>();
+            var metrics = new MetricValues();
             foreach (var hardware in _computer.Hardware)
-                ReadHardware(hardware, sensors, issues);
-            if (!sensors.RamTotalGb.HasValue && sensors.RamUsedGb.HasValue && sensors.RamAvailableGb.HasValue)
-                sensors.RamTotalGb = sensors.RamUsedGb + sensors.RamAvailableGb;
+                ReadHardware(hardware, sensors, metrics, issues);
+            var ramUsed = metrics.Get(SensorTarget.RamUsedGb);
+            var ramAvailable = metrics.Get(SensorTarget.RamAvailableGb);
+            if (!metrics.Get(SensorTarget.RamTotalGb).HasValue && ramUsed.HasValue && ramAvailable.HasValue)
+                metrics.Set(SensorTarget.RamTotalGb, ramUsed.Value + ramAvailable.Value);
+            metrics.CopyTo(sensors);
             sensors.Available = _computer.Hardware.Count > 0;
             Report(!sensors.Available
                 ? "LibreHardwareMonitor found no supported hardware."
@@ -447,7 +792,7 @@ static class Lhm
         return sensors;
     }
 
-    static void ReadHardware(IHardware hardware, Sensors sensors, List<string> issues)
+    static void ReadHardware(IHardware hardware, Sensors sensors, MetricValues metrics, List<string> issues)
     {
         try { hardware.Update(); }
         catch (Exception ex) { issues.Add(hardware.Name + ": " + ex.Message); }
@@ -459,91 +804,22 @@ static class Lhm
         if (isGpu && gpuPriority > sensors.GpuPriority)
         {
             sensors.GpuPriority = gpuPriority;
-            sensors.GpuUsage = null;
-            sensors.GpuTemp = null;
-            sensors.GpuHotspot = null;
-            sensors.GpuMemTemp = null;
-            sensors.GpuClock = null;
-            sensors.GpuPower = null;
-            sensors.GpuVramUsedGb = null;
-            sensors.GpuVramTotalGb = null;
+            metrics.ClearGpu();
         }
         bool useGpu = isGpu && gpuPriority == sensors.GpuPriority;
-        bool isMemory = type == HardwareType.Memory;
-        bool isStorage = type == HardwareType.Storage;
-        var hardwareName = hardware.Name.ToLowerInvariant();
 
         foreach (var sensor in hardware.Sensors)
         {
             if (sensor.Value is not float raw || !float.IsFinite(raw)) continue;
-            double value = raw;
-            var name = sensor.Name.ToLowerInvariant();
-
-            switch (sensor.SensorType)
-            {
-                case SensorType.Temperature:
-                    if (isCpu) sensors.CpuTemp = Max(sensors.CpuTemp, value);
-                    else if (isMemory) sensors.RamTemp = Max(sensors.RamTemp, value);
-                    else if (useGpu)
-                    {
-                        if (name.Contains("memory") || name.Contains("vram"))
-                            sensors.GpuMemTemp = Max(sensors.GpuMemTemp, value);
-                        else if (name.Contains("hot spot") || name.Contains("hotspot") || name.Contains("junction"))
-                            sensors.GpuHotspot = Max(sensors.GpuHotspot, value);
-                        else sensors.GpuTemp = Max(sensors.GpuTemp, value);
-                    }
-                    else if (isStorage)
-                    {
-                        if (hardwareName.Contains("ssd") || hardwareName.Contains("nvme"))
-                            sensors.SsdTemp1 = Max(sensors.SsdTemp1, value);
-                        else if (hardwareName.Contains("hdd") || hardwareName.Contains("hard disk"))
-                            sensors.HddTemp = Max(sensors.HddTemp, value);
-                        else if (!sensors.SsdTemp1.HasValue)
-                            sensors.SsdTemp1 = value;
-                        else sensors.HddTemp = Max(sensors.HddTemp, value);
-                    }
-                    break;
-                case SensorType.Load:
-                    if (isCpu && (name.Contains("total") || name == "cpu"))
-                        sensors.CpuUsage = value;
-                    else if (isCpu && !sensors.CpuUsage.HasValue)
-                        sensors.CpuUsage = value;
-                    else if (useGpu && (name.Contains("gpu core") || name.Contains("gpu 3d")))
-                        sensors.GpuUsage = Max(sensors.GpuUsage, value);
-                    else if (isMemory && !hardwareName.Contains("virtual") && name.Contains("memory"))
-                        sensors.RamUsagePct = value;
-                    break;
-                case SensorType.Clock:
-                    if (isCpu) sensors.CpuClock = Max(sensors.CpuClock, value);
-                    else if (useGpu && !name.Contains("memory"))
-                        sensors.GpuClock = Max(sensors.GpuClock, value);
-                    break;
-                case SensorType.Power:
-                    if (isCpu && value > 0) sensors.CpuPower = Max(sensors.CpuPower, value);
-                    else if (useGpu && value > 0) sensors.GpuPower = Max(sensors.GpuPower, value);
-                    break;
-                case SensorType.Data:
-                case SensorType.SmallData:
-                    double gigabytes = sensor.SensorType == SensorType.SmallData ? value / 1024.0 : value;
-                    if (useGpu && name.Contains("used"))
-                        sensors.GpuVramUsedGb = Max(sensors.GpuVramUsedGb, gigabytes);
-                    else if (useGpu && name.Contains("total"))
-                        sensors.GpuVramTotalGb = Max(sensors.GpuVramTotalGb, gigabytes);
-                    else if (isMemory && !hardwareName.Contains("virtual") && name.Contains("used"))
-                        sensors.RamUsedGb = Max(sensors.RamUsedGb, gigabytes);
-                    else if (isMemory && !hardwareName.Contains("virtual") && name.Contains("available"))
-                        sensors.RamAvailableGb = Max(sensors.RamAvailableGb, gigabytes);
-                    else if (isMemory && !hardwareName.Contains("virtual") && name.Contains("total"))
-                        sensors.RamTotalGb = Max(sensors.RamTotalGb, gigabytes);
-                    break;
-            }
+            if (isGpu && !useGpu) continue;
+            foreach (var rule in TelemetryMappings.Current.Lhm)
+                if (TelemetryMappings.MatchesLhm(rule, hardware, sensor))
+                    metrics.Add(rule, raw);
         }
 
         foreach (var child in hardware.SubHardware)
-            ReadHardware(child, sensors, issues);
+            ReadHardware(child, sensors, metrics, issues);
     }
-
-    static double? Max(double? old, double value) => old.HasValue ? Math.Max(old.Value, value) : value;
 
     static void Report(string? issue)
     {
@@ -569,10 +845,12 @@ static class Lhm
             gpuTemp = sensors.GpuTemp,
             gpuHotspot = sensors.GpuHotspot,
             gpuMemTemp = sensors.GpuMemTemp,
+            gpuMemJunctionTemp = sensors.GpuMemJunctionTemp,
             gpuClock = sensors.GpuClock,
             gpuPower = sensors.GpuPower,
             gpuVramUsedGb = sensors.GpuVramUsedGb,
             gpuVramTotalGb = sensors.GpuVramTotalGb,
+            ssdCompTemp = sensors.SsdCompTemp,
             ssdTemp1 = sensors.SsdTemp1,
             hddTemp = sensors.HddTemp,
         });

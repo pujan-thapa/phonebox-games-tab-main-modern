@@ -443,6 +443,8 @@
       var hdd = dks[1] || { name: "D:", usedGb: 0, totalGb: 0 };
       var gHot = ab.gpuHotspot;
       var gMem = ab.gpuMemTemp;
+      var gMemJct = ab.gpuMemJunctionTemp;
+      var shownMem = gMemJct != null ? gMemJct : gMem;
       var gpuTemp = ab.gpuTemp;
       var gpuClock = ab.gpuClock;
       var gpuPower = ab.gpuPower;
@@ -611,7 +613,7 @@
       var gu = gpuUsage != null ? Math.round(gpuUsage) : 0;
       var gMax = pk("g", gpuTemp),
         hsMax = pk("hs", gHot),
-        memMax = pk("mem", gMem);
+        memMax = pk(gMemJct != null ? "memJct" : "mem", shownMem);
       hl.appendChild(
         blk("GPU", gu, [
           { t: gu + "%" },
@@ -622,8 +624,16 @@
           gHot != null
             ? { t: "HS " + Math.round(gHot) + "° (" + hsMax + "°)", c: "hot" }
             : null,
-          gMem != null
-            ? { t: "MEM " + Math.round(gMem) + "° (" + memMax + "°)", c: "mem" }
+          shownMem != null
+            ? {
+                t:
+                  (gMemJct != null ? "MEM JCT " : "MEM ") +
+                  Math.round(shownMem) +
+                  "° · MAX " +
+                  memMax +
+                  "°",
+                c: "mem",
+              }
             : null,
           gpuPower != null ? { t: Math.round(gpuPower) + "W" } : null,
         ], tempColor(null, [gpuTemp, gHot, gMem])),
@@ -727,7 +737,14 @@
                 }
               : null,
             ab.ssdTemp1 != null
-              ? { t: "T1 " + Math.round(ab.ssdTemp1) + "° (" + s1Max + "°)" }
+              ? {
+                  t:
+                    "SSD #1 " +
+                    Math.round(ab.ssdTemp1) +
+                    "° · MAX " +
+                    s1Max +
+                    "°",
+                }
               : null,
           ],
           tempColor("#fbbf24", [ab.ssdCompTemp, ab.ssdTemp1]),

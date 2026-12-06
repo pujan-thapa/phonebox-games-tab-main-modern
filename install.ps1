@@ -1,5 +1,5 @@
 ﻿# PhoneBox Games Tab - installer / uninstaller (Windows PowerShell 5.1 or PowerShell 7).
-# Run it as the Windows user who uses PhoneBox, with the PhoneBox agent running. No administrator rights needed.
+# Run it elevated as the same Windows user who uses PhoneBox, with the PhoneBox agent running.
 #
 #   .\install.ps1               build the collector (if needed), add the Games page + rule, start the collector at logon
 #   .\install.ps1 -Port 9000    use this agent port instead of detecting it
@@ -8,13 +8,29 @@
 #   .\install.ps1 -Uninstall    stop the collector, remove the scheduled task, the page and the rule
 param([int]$Port = 0, [switch]$NoRule, [switch]$Rebuild, [switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principalCheck = New-Object Security.Principal.WindowsPrincipal($identity)
+if (-not $principalCheck.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Run this script from an elevated PowerShell session to grant the collector hardware sensor access.'
+}
 $taskName = 'PhoneBox Games Tab'
 $exe = Join-Path $PSScriptRoot 'bin\PhoneBoxGamesTab.exe'
+$dll = Join-Path $PSScriptRoot 'bin\PhoneBoxGamesTab.dll'
 $dataDir = Join-Path $env:LOCALAPPDATA 'PhoneBoxGamesTab'
 
 function Stop-Collector {
+    $task = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if ($task -and $task.State -eq 'Running') { Stop-ScheduledTask -TaskName $taskName }
     $sid = (Get-Process -Id $PID).SessionId
-    Get-Process PhoneBoxGamesTab -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $sid } | Stop-Process -Force
+    $processes = @(Get-CimInstance Win32_Process -Filter "Name='PhoneBoxGamesTab.exe' OR Name='dotnet.exe'" |
+        Where-Object {
+            $_.SessionId -eq $sid -and
+            ($_.Name -eq 'PhoneBoxGamesTab.exe' -or $_.CommandLine -like '*PhoneBoxGamesTab.dll*')
+        })
+    foreach ($process in $processes) {
+        Stop-Process -Id $process.ProcessId -Force
+        Wait-Process -Id $process.ProcessId -Timeout 10 -ErrorAction SilentlyContinue
+    }
 }
 
 # ---- agent port: -Port, else the --port of this user's PhoneBoxAgent.exe, else the default 8765
@@ -60,18 +76,18 @@ if ($Uninstall) {
 
 # ---------------------------------------------------------------------------------------------- install
 # 1) collector
-$rebuildCollector = $Rebuild -or -not (Test-Path $exe)
+$rebuildCollector = $Rebuild -or -not (Test-Path $dll)
 if (-not $rebuildCollector) {
-    $exeTime = (Get-Item $exe).LastWriteTimeUtc
+    $dllTime = (Get-Item $dll).LastWriteTimeUtc
     $sourceFiles = Get-ChildItem (Join-Path $PSScriptRoot 'collector') -File -Recurse |
-        Where-Object { $_.Extension -in '.cs', '.csproj' }
-    $rebuildCollector = [bool]($sourceFiles | Where-Object { $_.LastWriteTimeUtc -gt $exeTime } | Select-Object -First 1)
+        Where-Object { $_.Extension -in '.cs', '.csproj', '.json' }
+    $rebuildCollector = [bool]($sourceFiles | Where-Object { $_.LastWriteTimeUtc -gt $dllTime } | Select-Object -First 1)
 }
 if ($rebuildCollector) {
-    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'bin\PhoneBoxGamesTab.exe is missing and the .NET SDK is not installed. Download a release zip, or install the .NET 10 SDK.' }
+    if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) { throw 'The collector is missing or out of date and the .NET SDK is not installed. Download a release zip, or install the .NET 10 SDK.' }
     Stop-Collector
-    & dotnet publish (Join-Path $PSScriptRoot 'collector') -c Release -o (Join-Path $PSScriptRoot 'bin') --nologo
-    if ($LASTEXITCODE) { throw 'Build failed (needs the .NET 10 SDK).' }
+    & dotnet publish (Join-Path $PSScriptRoot 'collector') -c Release -o (Join-Path $PSScriptRoot 'bin') --nologo -p:UseAppHost=false
+    if ($LASTEXITCODE) { throw 'Collector publish failed. Check the build output above, then close any running collector or resolve file permissions and retry.' }
 }
 
 # 2) Games page (after the last page) + rule
@@ -100,11 +116,23 @@ Save-Settings $s
 
 # 3) scheduled task: start the collector at logon, restart it if it crashes
 $user = "$env:USERDOMAIN\$env:USERNAME"
-$action = New-ScheduledTaskAction -Execute $exe -Argument "--port $Port" -WorkingDirectory (Split-Path $exe)
+if (Test-Path $exe) {
+    $action = New-ScheduledTaskAction -Execute $exe -Argument "--port $Port" -WorkingDirectory (Split-Path $exe)
+} else {
+    $dotnet = (Get-Command dotnet -ErrorAction Stop).Source
+    $launcher = Join-Path (Split-Path $dll) 'PhoneBoxGamesTab.vbs'
+    $launcherContent = @"
+Set shell = CreateObject("WScript.Shell")
+shell.Run """$dotnet"" ""$dll"" --port $Port", 0, True
+"@
+    [IO.File]::WriteAllText($launcher, $launcherContent, (New-Object Text.UTF8Encoding $false))
+    $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
+    $action = New-ScheduledTaskAction -Execute $wscript -Argument "//B //NoLogo `"$launcher`"" -WorkingDirectory (Split-Path $dll)
+}
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew `
     -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1)
-$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Limited
+$principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest
 Register-ScheduledTask -TaskName $taskName -Description "PhoneBox Games Tab collector: FPS and play time for the PhoneBox Games page ($exe)." `
     -Action $action -Trigger $trigger -Settings $settings -Principal $principal -Force | Out-Null
 Stop-Collector
